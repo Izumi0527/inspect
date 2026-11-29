@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	_ "unsafe"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/labstack/echo/v4"
@@ -379,6 +380,20 @@ func TestTemplates_HandlerRBAC_ForbiddenWithoutControlPermission(t *testing.T) {
 	}
 	if rec2.Code != http.StatusForbidden {
 		t.Fatalf("bindings status = %d, want 403", rec2.Code)
+	}
+}
+
+//go:linkname matchBuiltinTemplateCode github.com/your-org/inspect-system/backend-go/internal/monitoring.matchBuiltinTemplateCode
+func matchBuiltinTemplateCode(vendor, deviceType string, detectedType *string) string
+
+func TestMatchBuiltinTemplateCode_FutureMatrixAndHuawei(t *testing.T) {
+	for _, vendor := range []string{"huawei", "futurematrix", "future_matrix", "future-matrix", "huarong"} {
+		if got := matchBuiltinTemplateCode(vendor, "switch", nil); got != monitoring.BuiltinTemplateHuaweiCampusSwitch {
+			t.Errorf("matchBuiltinTemplateCode(%q) = %q, want %q", vendor, got, monitoring.BuiltinTemplateHuaweiCampusSwitch)
+		}
+	}
+	if got := matchBuiltinTemplateCode("h3c", "switch", nil); got != monitoring.BuiltinTemplateCiscoH3CCoreNet {
+		t.Errorf("matchBuiltinTemplateCode(h3c) = %q, want %q", got, monitoring.BuiltinTemplateCiscoH3CCoreNet)
 	}
 }
 

@@ -357,7 +357,11 @@ func matchBuiltinTemplateCode(vendor, deviceType string, detectedType *string) s
 	}
 
 	switch {
-	case strings.Contains(v, "huawei"):
+	case strings.Contains(v, "huawei") ||
+		strings.Contains(v, "futurematrix") ||
+		strings.Contains(v, "future_matrix") ||
+		strings.Contains(v, "future-matrix") ||
+		strings.Contains(v, "huarong"):
 		return BuiltinTemplateHuaweiCampusSwitch
 	case strings.Contains(v, "cisco") || strings.Contains(v, "h3c"):
 		return BuiltinTemplateCiscoH3CCoreNet

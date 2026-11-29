@@ -18,6 +18,7 @@ type Registry struct {
 
 type Vendor struct {
 	DisplayName        string   `json:"display_name"`
+	MIBFamily          string   `json:"mib_family,omitempty"`
 	Aliases            []string `json:"aliases"`
 	EnterprisePrefixes []string `json:"enterprise_prefixes"`
 	// LLDPEnable 是厂商私有 MIB 里的 LLDP 全局开关（华为 hwLldpEnable：1=enabled、2=disabled）。
@@ -269,6 +270,9 @@ func (r Registry) Validate() error {
 		if strings.TrimSpace(vendor.DisplayName) == "" {
 			return fmt.Errorf("vendors.%s.display_name is required", key)
 		}
+		if err := validateVendorMIBFamily(key, vendor, r.Vendors); err != nil {
+			return err
+		}
 	}
 
 	for oid, override := range r.Trap.Overrides {
@@ -307,19 +311,77 @@ func (r Registry) ResolveVendor(vendor string) string {
 	return normalized
 }
 
+// ResolveMIBFamily 解析厂商所属的共享 MIB 家族键（例如 futurematrix -> huawei）；未配置时返回规范化厂商键本身。
+func (r Registry) ResolveMIBFamily(vendor string) string {
+	resolved := r.ResolveVendor(vendor)
+	if resolved == "" {
+		return ""
+	}
+	cur := resolved
+	seen := map[string]bool{cur: true}
+	maxDepth := len(r.Vendors) + 1
+	for i := 0; i < maxDepth; i++ {
+		item, ok := r.Vendors[cur]
+		if !ok {
+			break
+		}
+		family := normalizeToken(item.MIBFamily)
+		if family == "" || seen[family] {
+			break
+		}
+		seen[family] = true
+		cur = family
+	}
+	return cur
+}
+
+// IsHuaweiFamilyVendor 判定给定厂商名/别名是否属于华为 VRP MIB 家族（含 huawei 与 futurematrix）。
+func IsHuaweiFamilyVendor(vendor string) bool {
+	norm := normalizeToken(vendor)
+	if norm == "" {
+		return false
+	}
+	if reg, err := DefaultRegistry(); err == nil && reg != nil {
+		family := reg.ResolveMIBFamily(vendor)
+		resolved := reg.ResolveVendor(vendor)
+		if family == "huawei" || resolved == "huawei" || resolved == "futurematrix" {
+			return true
+		}
+	}
+	switch norm {
+	case "huawei", "futurematrix", "future_matrix", "huarong",
+		"cloudengine", "quidway", "huawei_vrp", "huawei_v600",
+		"huawei_vrp8", "huawei_technologies", "华为":
+		return true
+	default:
+		return false
+	}
+}
+
 // ResolveVendorByContext 结合台账 vendor、SNMP sysObjectID 与 sysDescr 综合推断规范厂商键。
-// 先查显式 vendor / aliases；仅当台账未命中已知厂商时，先按 enterprise_prefixes 前缀边界匹配；
-// 若既无显式第三方厂商、也无未知第三方企业号，再按 sysDescr 强特征兜底。
+// 先查显式 vendor / aliases；若已注册厂商与硬件 sysObjectID / sysDescr 属于同一 MIB 家族（如 huawei <-> futurematrix），
+// 以硬件权威特征为准纠正具体品牌；不得跨越不同 MIB 家族覆盖（如 h3c）。
 func (r Registry) ResolveVendorByContext(vendor, sysObjectID, sysDescr string) string {
 	resolved := r.ResolveVendor(vendor)
+	sysObjMatched := r.matchVendorByEnterprisePrefix(sysObjectID)
 	if resolved != "" {
 		if _, ok := r.Vendors[resolved]; ok {
+			resolvedFamily := r.ResolveMIBFamily(resolved)
+			if sysObjMatched != "" && resolvedFamily == r.ResolveMIBFamily(sysObjMatched) {
+				return sysObjMatched
+			}
+			if sysObjMatched == "" && !hasThirdPartyEnterpriseOID(sysObjectID) {
+				if sysDescrMatched := matchExplicitBrandBySysDescr(sysDescr); sysDescrMatched != "" &&
+					resolvedFamily == r.ResolveMIBFamily(sysDescrMatched) {
+					return sysDescrMatched
+				}
+			}
 			return resolved
 		}
 	}
 
-	if matched := r.matchVendorByEnterprisePrefix(sysObjectID); matched != "" {
-		return matched
+	if sysObjMatched != "" {
+		return sysObjMatched
 	}
 
 	// 若台账已显式指明未注册的第三方厂商（如 cisco/ruijie/linux），
@@ -388,16 +450,17 @@ func longestMatchingPrefixLen(normalizedOID string, prefixes []string) int {
 	return bestLen
 }
 
-func matchVendorBySysDescr(sysDescr string) string {
+func matchExplicitBrandBySysDescr(sysDescr string) string {
 	lower := strings.ToLower(strings.TrimSpace(sysDescr))
 	if lower == "" {
 		return ""
 	}
+	if containsFutureMatrixBrand(lower) {
+		return "futurematrix"
+	}
 	if strings.Contains(lower, "huawei versatile routing platform") ||
-		strings.Contains(lower, "vrp (r) software") ||
 		strings.Contains(lower, "cloudengine") ||
 		strings.Contains(lower, "quidway") ||
-		strings.Contains(lower, "futurematrix") ||
 		strings.HasPrefix(lower, "huawei ") {
 		return "huawei"
 	}
@@ -410,6 +473,31 @@ func matchVendorBySysDescr(sysDescr string) string {
 	return ""
 }
 
+func matchVendorBySysDescr(sysDescr string) string {
+	if matched := matchExplicitBrandBySysDescr(sysDescr); matched != "" {
+		return matched
+	}
+	lower := strings.ToLower(strings.TrimSpace(sysDescr))
+	if strings.Contains(lower, "vrp (r) software") {
+		return "huawei"
+	}
+	return ""
+}
+
+func (r Registry) lookupCatalogEntriesForKey(vendorKey, normalizedCategory string) []CatalogOID {
+	vendorCatalog, ok := r.Catalog[vendorKey]
+	if !ok {
+		return nil
+	}
+	for key, entries := range vendorCatalog {
+		if normalizeToken(key) != normalizedCategory {
+			continue
+		}
+		return append([]CatalogOID(nil), entries...)
+	}
+	return nil
+}
+
 func (r Registry) CatalogEntries(vendor string, category string) []CatalogOID {
 	if len(r.Catalog) == 0 {
 		return nil
@@ -420,23 +508,17 @@ func (r Registry) CatalogEntries(vendor string, category string) []CatalogOID {
 		return nil
 	}
 
-	vendorCatalog, ok := r.Catalog[resolvedVendor]
-	if !ok {
-		return nil
-	}
-
 	normalizedCategory := normalizeToken(category)
 	if normalizedCategory == "" {
 		return nil
 	}
 
-	for key, entries := range vendorCatalog {
-		if normalizeToken(key) != normalizedCategory {
-			continue
-		}
-		return append([]CatalogOID(nil), entries...)
+	if entries := r.lookupCatalogEntriesForKey(resolvedVendor, normalizedCategory); len(entries) > 0 {
+		return entries
 	}
-
+	if family := r.ResolveMIBFamily(resolvedVendor); family != "" && family != resolvedVendor {
+		return r.lookupCatalogEntriesForKey(family, normalizedCategory)
+	}
 	return nil
 }
 
@@ -462,11 +544,17 @@ func (r Registry) MetricCandidates(metricName string, vendor string) []MetricCan
 		return append([]MetricCandidate(nil), source...)
 	}
 
+	mibFamily := r.ResolveMIBFamily(resolvedVendor)
 	exact := make([]MetricCandidate, 0, len(source))
+	family := make([]MetricCandidate, 0, len(source))
 	fallback := make([]MetricCandidate, 0, len(source))
 	for _, candidate := range source {
 		if candidateSupportsVendor(candidate, resolvedVendor) {
 			exact = append(exact, candidate)
+			continue
+		}
+		if mibFamily != "" && mibFamily != resolvedVendor && candidateSupportsVendor(candidate, mibFamily) {
+			family = append(family, candidate)
 			continue
 		}
 		if candidateIsWildcard(candidate) {
@@ -474,7 +562,11 @@ func (r Registry) MetricCandidates(metricName string, vendor string) []MetricCan
 		}
 	}
 
-	return append(exact, fallback...)
+	out := make([]MetricCandidate, 0, len(exact)+len(family)+len(fallback))
+	out = append(out, exact...)
+	out = append(out, family...)
+	out = append(out, fallback...)
+	return out
 }
 
 const (
@@ -549,28 +641,53 @@ func findMatchingPrefix(normalizedOID string, prefixes []string) string {
 }
 
 // ResolveEnterprisePrefix 解析设备当前应使用的企业 OID 前缀：
-// 当 sysObjectID 命中非首项 enterprise_prefixes（如 56813），或 sysObjectID 未命中 2011 且
-// vendor/sysDescr 明确含 FutureMatrix/Huarong 时，返回 ("1.3.6.1.4.1.2011", "1.3.6.1.4.1.56813")。
+// 当 sysObjectID 命中非基线前缀（如 56813）、resolvedVendor 自身前缀不同于家族基线（如 futurematrix），
+// 或未命中且 vendor/sysDescr 明确含 FutureMatrix/Huarong 时，返回 ("1.3.6.1.4.1.2011", "1.3.6.1.4.1.56813")。
 func (r Registry) ResolveEnterprisePrefix(vendor, sysObjectID string, sysDescr ...string) (canonicalPrefix, activePrefix string) {
 	descr := firstOptionalArg(sysDescr)
 	resolvedVendor := r.ResolveVendorByContext(vendor, sysObjectID, descr)
-	item, ok := r.Vendors[resolvedVendor]
-	if !ok || len(item.EnterprisePrefixes) == 0 {
-		return "", ""
+	resolvedItem, hasResolved := r.Vendors[resolvedVendor]
+	familyVendor := r.ResolveMIBFamily(resolvedVendor)
+	familyItem, hasFamily := r.Vendors[familyVendor]
+
+	if hasFamily && len(familyItem.EnterprisePrefixes) > 0 {
+		canonicalPrefix = NormalizeOID(familyItem.EnterprisePrefixes[0])
 	}
-	canonicalPrefix = NormalizeOID(item.EnterprisePrefixes[0])
+	if canonicalPrefix == "" && hasResolved && len(resolvedItem.EnterprisePrefixes) > 0 {
+		canonicalPrefix = NormalizeOID(resolvedItem.EnterprisePrefixes[0])
+	}
 	if canonicalPrefix == "" {
 		return "", ""
 	}
 	activePrefix = canonicalPrefix
 
 	normSysObj := NormalizeOID(sysObjectID)
-	if matched := findMatchingPrefix(normSysObj, item.EnterprisePrefixes); matched != "" {
-		return canonicalPrefix, matched
+	if hasResolved {
+		if matched := findMatchingPrefix(normSysObj, resolvedItem.EnterprisePrefixes); matched != "" {
+			return canonicalPrefix, matched
+		}
 	}
-	if resolvedVendor == "huawei" && len(item.EnterprisePrefixes) > 1 && containsFutureMatrixBrand(vendor, descr) {
-		if secondary := NormalizeOID(item.EnterprisePrefixes[1]); secondary != "" {
-			activePrefix = secondary
+	if hasFamily && familyVendor != resolvedVendor {
+		if matched := findMatchingPrefix(normSysObj, familyItem.EnterprisePrefixes); matched != "" {
+			return canonicalPrefix, matched
+		}
+	}
+	if hasResolved && len(resolvedItem.EnterprisePrefixes) > 0 {
+		if primary := NormalizeOID(resolvedItem.EnterprisePrefixes[0]); primary != "" && primary != canonicalPrefix {
+			activePrefix = primary
+		}
+	}
+	if activePrefix == canonicalPrefix && (resolvedVendor == "huawei" || familyVendor == "huawei") && containsFutureMatrixBrand(vendor, descr) {
+		if hasFamily && len(familyItem.EnterprisePrefixes) > 1 {
+			if secondary := NormalizeOID(familyItem.EnterprisePrefixes[1]); secondary != "" {
+				activePrefix = secondary
+			}
+		} else if len(resolvedItem.EnterprisePrefixes) > 1 {
+			if secondary := NormalizeOID(resolvedItem.EnterprisePrefixes[1]); secondary != "" {
+				activePrefix = secondary
+			}
+		} else {
+			activePrefix = futureMatrixEnterprisePrefix
 		}
 	}
 	return canonicalPrefix, activePrefix
@@ -633,6 +750,37 @@ func (r Registry) VendorLLDPEnableOIDForDevice(vendor, sysObjectID string, sysDe
 		return ""
 	}
 	return r.RewriteVendorOID(vendor, sysObjectID, rawOID, descr)
+}
+
+func validateVendorMIBFamily(key string, vendor Vendor, vendors map[string]Vendor) error {
+	rawFamily := strings.TrimSpace(vendor.MIBFamily)
+	if rawFamily == "" {
+		return nil
+	}
+	normKey := normalizeToken(key)
+	visited := map[string]bool{normKey: true}
+	cur := normalizeToken(rawFamily)
+	if cur == "" {
+		return fmt.Errorf("vendors.%s.mib_family cannot be blank", key)
+	}
+	for {
+		if visited[cur] {
+			if cur == normKey {
+				return fmt.Errorf("vendors.%s.mib_family cannot reference itself", key)
+			}
+			return fmt.Errorf("vendors.%s.mib_family forms a cycle at %q", key, cur)
+		}
+		target, ok := vendors[cur]
+		if !ok {
+			return fmt.Errorf("vendors.%s.mib_family %q must reference an existing vendor", key, vendor.MIBFamily)
+		}
+		visited[cur] = true
+		next := normalizeToken(target.MIBFamily)
+		if next == "" {
+			return nil
+		}
+		cur = next
+	}
 }
 
 func validateOIDDefinition(path string, item OIDDefinition) error {

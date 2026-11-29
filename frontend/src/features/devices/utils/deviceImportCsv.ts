@@ -182,6 +182,10 @@ const DEVICE_TYPE_ALIASES: Record<string, DeviceType> = {
 const VENDOR_ALIASES: Record<string, DeviceVendor> = {
   huawei: 'huawei',
   华为: 'huawei',
+  futurematrix: 'futurematrix',
+  future_matrix: 'futurematrix',
+  'future-matrix': 'futurematrix',
+  huarong: 'futurematrix',
   h3c: 'h3c',
   华三: 'h3c',
   新华三: 'h3c',

@@ -46,6 +46,7 @@ const VENDOR_OPTIONS: Array<{
   hint: string;
 }> = [
   { value: 'huawei', label: 'Huawei', hint: '华为 VRP / CloudEngine' },
+  { value: 'futurematrix', label: 'FutureMatrix', hint: 'FutureMatrix S 系列 (PEN 56813)' },
   { value: 'h3c', label: 'H3C', hint: 'H3C Comware 系列' },
   { value: 'other', label: '其他/未知', hint: '暂未内建厂商专属 OID' },
 ]
@@ -73,7 +74,7 @@ const deviceFormSchema = z.object({
       '请输入有效的IP地址'
     ),
   device_type: z.enum(DEVICE_TYPES),
-  vendor: z.enum(['huawei', 'h3c', 'other'] as const),
+  vendor: z.enum(['huawei', 'futurematrix', 'h3c', 'other'] as const),
   location: z
     .string()
     .max(200, '位置信息不能超过200个字符')

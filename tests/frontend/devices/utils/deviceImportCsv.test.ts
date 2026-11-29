@@ -119,5 +119,11 @@ describe('deviceImportCsv', () => {
       expect(device.ssh_port).toBeUndefined()
       expect(device.cli_protocol).toBe('none')
     })
+
+    it('FutureMatrix 及其别名归一化为 futurematrix', () => {
+      for (const raw of ['futurematrix', 'future_matrix', 'future-matrix', 'FutureMatrix', 'huarong', 'HuaRong']) {
+        expect(buildImportDevice({ name: 'fm-sw', ip: '10.0.0.10', device_type: 'switch', vendor: raw }).vendor).toBe('futurematrix')
+      }
+    })
   })
 })

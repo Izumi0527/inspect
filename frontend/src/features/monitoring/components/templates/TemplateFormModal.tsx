@@ -105,7 +105,7 @@ export function TemplateFormModal({
               <label htmlFor="tpl-vendor" className="mb-1 block text-xs font-medium text-foreground">
                 适用厂商
               </label>
-              <Input id="tpl-vendor" {...register('vendor')} placeholder="huawei / h3c" />
+              <Input id="tpl-vendor" {...register('vendor')} placeholder="huawei / futurematrix / h3c" />
             </div>
             <div>
               <label htmlFor="tpl-type" className="mb-1 block text-xs font-medium text-foreground">

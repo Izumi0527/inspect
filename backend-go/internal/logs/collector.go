@@ -309,7 +309,7 @@ func normalizeLogVendor(vendor string) string {
 	}
 	if reg, err := snmpmib.DefaultRegistry(); err == nil && reg != nil {
 		if resolved := reg.ResolveVendor(trimmed); resolved != "" {
-			if resolved == "huawei" || resolved == "h3c" {
+			if resolved == "huawei" || resolved == "futurematrix" || resolved == "h3c" {
 				return resolved
 			}
 		}
@@ -318,6 +318,8 @@ func normalizeLogVendor(vendor string) string {
 	switch lower {
 	case "huawei", "huawei_vrp", "huawei-vrp", "huawei_v600", "huawei-v600", "huawei_vrp8", "huawei-vrp8", "cloudengine", "quidway", "huawei_technologies", "华为":
 		return "huawei"
+	case "futurematrix", "future_matrix", "future-matrix", "huarong":
+		return "futurematrix"
 	case "h3c", "h3c_comware", "h3c-comware":
 		return "h3c"
 	default:
@@ -329,15 +331,17 @@ func resolveVendorCommand(vendor string, logType string) string {
 	vendor = normalizeLogVendor(vendor)
 	logType = normalizeLogType(logType)
 
+	huaweiCommands := map[string]string{
+		"system":    "display logbuffer",
+		"interface": "display logbuffer | include IF",
+		"security":  "display logbuffer | include SEC",
+		"recent":    "display logbuffer reverse",
+		"trap":      "display trapbuffer",
+		"alarm":     "display alarm active",
+	}
 	commands := map[string]map[string]string{
-		"huawei": {
-			"system":    "display logbuffer",
-			"interface": "display logbuffer | include IF",
-			"security":  "display logbuffer | include SEC",
-			"recent":    "display logbuffer reverse",
-			"trap":      "display trapbuffer",
-			"alarm":     "display alarm active",
-		},
+		"huawei":       huaweiCommands,
+		"futurematrix": huaweiCommands,
 		"h3c": {
 			"system":    "display logbuffer",
 			"interface": "display logbuffer | include Link",
@@ -392,7 +396,7 @@ func parseLogOutput(output string, deviceID int, vendor string, collectedAt time
 	entries := make([]logEntry, 0, maxEntries)
 
 	vendorNorm := normalizeLogVendor(vendor)
-	if vendorNorm == "huawei" || vendorNorm == "h3c" {
+	if vendorNorm == "huawei" || vendorNorm == "futurematrix" || vendorNorm == "h3c" {
 		isTrapBuffer, isAlarmActive := detectHuaweiSpecialOutput(lines)
 		if isTrapBuffer {
 			return parseTrapBufferOutput(lines, deviceID, vendorNorm, collectedAt, maxEntries)
@@ -571,7 +575,7 @@ func parseLogLine(line string, deviceID int, vendor string, collectedAt time.Tim
 	vendor = normalizeLogVendor(vendor)
 
 	switch vendor {
-	case "huawei", "h3c":
+	case "huawei", "futurematrix", "h3c":
 		// 华为 VRP logbuffer 结构化头优先：%%01模块/级别/助记符(l)[序号]:
 		// 组：1=时间戳 2=主机名 3=模块 4=级别数字 5=助记符 6=消息正文
 		if match := huaweiLogbufferPattern.FindStringSubmatch(line); len(match) == 7 {
@@ -1008,7 +1012,7 @@ func parseTimestamp(raw string, vendor string, fallback time.Time) time.Time {
 
 	layouts := []string{}
 	switch vendor {
-	case "huawei", "h3c":
+	case "huawei", "futurematrix", "h3c":
 		if strings.Contains(value, ".") {
 			layouts = append(layouts, "2006-01-02 15:04:05.000")
 		}

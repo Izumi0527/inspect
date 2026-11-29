@@ -459,7 +459,10 @@ func TestParseAlarmActiveAndTrapBuffer_V600Formats(t *testing.T) {
 }
 
 func TestResolveVendorCommand_HuaweiAliases(t *testing.T) {
-	aliases := []string{"huawei", "huawei_vrp", "huawei_v600", "huawei_vrp8", "cloudengine", "quidway", "华为"}
+	aliases := []string{
+		"huawei", "huawei_vrp", "huawei_v600", "huawei_vrp8", "cloudengine", "quidway", "华为",
+		"futurematrix", "future_matrix", "future-matrix", "huarong",
+	}
 	for _, vendor := range aliases {
 		if got := resolveVendorCommandForTest(vendor, "interface"); got != "display logbuffer | include IF" {
 			t.Errorf("resolveVendorCommand(%q, interface) = %q, want huawei command", vendor, got)

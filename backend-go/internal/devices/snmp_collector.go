@@ -323,6 +323,16 @@ func (c *SNMPCollector) CollectMetrics(
 	defer target.Conn.Close()
 
 	client := newResilientSNMPClientWithContext(ctx, target)
+	return c.collectMetricsWithClient(client, ipAddress, vendor, registry, start)
+}
+
+func (c *SNMPCollector) collectMetricsWithClient(
+	client snmpClient,
+	ipAddress string,
+	vendor string,
+	registry *snmpmib.Registry,
+	start time.Time,
+) (*SNMPMetrics, error) {
 	sysObjectID := snmpmib.NormalizeOID(readStringScalar(client, registry.Common.System.SysObjectID.OID))
 	sysDescr := readStringScalar(client, registry.Common.Probe.SysDescr.OID)
 	effectiveVendor := registry.ResolveVendorByContext(vendor, sysObjectID, sysDescr)
@@ -983,7 +993,7 @@ func (c *SNMPCollector) collectComponentsWithDeviceContext(
 	catalog *entityCatalog,
 	diag *SNMPCollectionDiagnostics,
 ) {
-	effectiveVendor := vendor
+	effectiveVendor := normalizeCollectorToken(vendor)
 	if registry != nil {
 		effectiveVendor = registry.ResolveVendorByContext(vendor, sysObjectID, sysDescr)
 	}
@@ -994,6 +1004,17 @@ func (c *SNMPCollector) collectComponentsWithDeviceContext(
 		diag,
 	)
 	metrics.Components = enrichComponentsWithFaultLights(target, enrichComponents(raw, effectiveVendor, catalog), envEntries)
+	if target != nil && effectiveVendor == "huawei" && !hasKnownComponentKind(metrics.Components, "power") {
+		if legacyPowers := collectHuaweiLegacyDevMPowerComponents(target, diag); len(legacyPowers) > 0 {
+			if !hasComponentKind(metrics.Components, "power") {
+				metrics.Components = append(metrics.Components, legacyPowers...)
+				sortComponents(metrics.Components)
+			} else if hasKnownComponentKind(legacyPowers, "power") {
+				metrics.Components = replaceComponentKind(metrics.Components, "power", legacyPowers)
+				sortComponents(metrics.Components)
+			}
+		}
+	}
 }
 
 // collectPoE 采集 PoE 供电概况（catalog 分类 poe）。非 PoE 设备返回零值。
@@ -1697,7 +1718,7 @@ func collectHuaweiPatchFromFileTable(target snmpClient, rewrite func(string) str
 
 // collectHuaweiPatchVersionForDevice 通过 HUAWEI-SYS-MAN-MIB 采集华为/FutureMatrix 设备的运行态热补丁版本。
 func collectHuaweiPatchVersionForDevice(target snmpClient, registry *snmpmib.Registry, vendor, sysObjectID, sysDescr string) string {
-	if registry == nil || registry.ResolveVendorByContext(vendor, sysObjectID, sysDescr) != "huawei" {
+	if registry == nil || !snmpmib.IsHuaweiFamilyVendor(registry.ResolveVendorByContext(vendor, sysObjectID, sysDescr)) {
 		return ""
 	}
 	rewrite := func(oid string) string {
@@ -1814,7 +1835,7 @@ func (c *SNMPCollector) collectDeviceIdentityWithDeviceContext(
 		if !sysObjectIDCached && sysObjID == "" {
 			sysObjID = snmpmib.NormalizeOID(readStringScalar(target, registry.Common.System.SysObjectID.OID))
 		}
-		if registry.ResolveVendorByContext(vendor, sysObjID, descr) == "huawei" {
+		if snmpmib.IsHuaweiFamilyVendor(registry.ResolveVendorByContext(vendor, sysObjID, descr)) {
 			// 仅当 sysDescr 也未能解析出整机型号时，才允许回退到 hwEntityBoardName
 			model = collectHuaweiEntityModelFallbackForDevice(target, registry, catalog, sysDescrModel == "", vendor, sysObjID, descr)
 		}
@@ -2252,7 +2273,7 @@ func collectDeviceSerialNumberForDevice(
 	if serial := collectDeviceSerialNumberWithCatalog(target, registry, catalog); serial != "" {
 		return serial
 	}
-	if registry == nil || registry.ResolveVendorByContext(vendor, sysObjectID, sysDescr) != "huawei" {
+	if registry == nil || !snmpmib.IsHuaweiFamilyVendor(registry.ResolveVendorByContext(vendor, sysObjectID, sysDescr)) {
 		return ""
 	}
 	esnOID := registry.RewriteVendorOID(vendor, sysObjectID, huaweiDeviceESNOID, sysDescr)
@@ -2345,6 +2366,13 @@ func (c *entityCatalog) lookupName(idx int) string {
 	}
 	if name := c.names()[idx]; name != "" {
 		return name
+	}
+	return c.descrs()[idx]
+}
+
+func (c *entityCatalog) lookupDescr(idx int) string {
+	if c == nil || idx <= 0 {
+		return ""
 	}
 	return c.descrs()[idx]
 }
@@ -2492,6 +2520,267 @@ func enrichOpticalTransceivers(
 	return out
 }
 
+const huaweiLswdevmPowerStateOID = "1.3.6.1.4.1.2011.2.23.1.9.1.2.1.2"
+
+func hasComponentKind(items []ComponentStatusMetrics, kind string) bool {
+	targetKind := strings.ToLower(strings.TrimSpace(kind))
+	for _, item := range items {
+		if strings.ToLower(strings.TrimSpace(item.Kind)) == targetKind {
+			return true
+		}
+	}
+	return false
+}
+
+func hasKnownComponentKind(items []ComponentStatusMetrics, kind string) bool {
+	targetKind := strings.ToLower(strings.TrimSpace(kind))
+	for _, item := range items {
+		if strings.ToLower(strings.TrimSpace(item.Kind)) != targetKind {
+			continue
+		}
+		if item.StatusLevel != "" && item.StatusLevel != "unknown" {
+			return true
+		}
+	}
+	return false
+}
+
+func replaceComponentKind(items []ComponentStatusMetrics, kind string, replacement []ComponentStatusMetrics) []ComponentStatusMetrics {
+	targetKind := strings.ToLower(strings.TrimSpace(kind))
+	out := make([]ComponentStatusMetrics, 0, len(items)+len(replacement))
+	for _, item := range items {
+		if strings.ToLower(strings.TrimSpace(item.Kind)) == targetKind {
+			continue
+		}
+		out = append(out, item)
+	}
+	return append(out, replacement...)
+}
+
+func resolveHuaweiLegacyDevMPowerStatus(state int64) (string, string) {
+	switch state {
+	case 1:
+		return "正常供电", "normal"
+	case 2:
+		return "未供电/异常", "critical"
+	case 3:
+		return "未安装", "unknown"
+	case 4:
+		return "不支持", "unknown"
+	default:
+		return fmt.Sprintf("状态 %d", state), "unknown"
+	}
+}
+
+func collectHuaweiLegacyDevMPowerComponents(target snmpClient, diag *SNMPCollectionDiagnostics) []ComponentStatusMetrics {
+	if target == nil {
+		return nil
+	}
+	candStart := time.Now()
+	probe := newDiagnosticSNMPClient(target)
+	rows, err := probe.BulkWalkAll(huaweiLswdevmPowerStateOID)
+	recordCandidateDiagnostic(diag, "components", "huawei_lswdevm_power_state", "bulkwalk", huaweiLswdevmPowerStateOID, err == nil && len(rows) > 0, probe, time.Since(candStart))
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+
+	out := make([]ComponentStatusMetrics, 0, len(rows))
+	for _, variable := range rows {
+		state, ok := numericPDUInt64(variable)
+		if !ok {
+			continue
+		}
+		index := extractOIDIndexSuffix(variable.Name, huaweiLswdevmPowerStateOID)
+		if index == "" {
+			index = strings.TrimSpace(variable.Name)
+		}
+		value := state
+		label, level := resolveHuaweiLegacyDevMPowerStatus(value)
+		out = append(out, ComponentStatusMetrics{
+			Index:       index,
+			Name:        "电源 " + index,
+			Kind:        "power",
+			State:       &value,
+			StatusLabel: label,
+			StatusLevel: level,
+		})
+	}
+	return out
+}
+
+func sortComponents(items []ComponentStatusMetrics) {
+	sort.SliceStable(items, func(i, j int) bool {
+		oi, oj := componentKindOrder(items[i].Kind), componentKindOrder(items[j].Kind)
+		if oi != oj {
+			return oi < oj
+		}
+		aiEmpty := strings.TrimSpace(items[i].Name) == ""
+		ajEmpty := strings.TrimSpace(items[j].Name) == ""
+		if aiEmpty != ajEmpty {
+			return !aiEmpty
+		}
+		if items[i].Name != items[j].Name {
+			return items[i].Name < items[j].Name
+		}
+		return items[i].Index < items[j].Index
+	})
+}
+
+func parsePositiveEntityIndex(rawIndex string) (int, bool) {
+	idx, err := strconv.Atoi(strings.TrimSpace(rawIndex))
+	return idx, err == nil && idx > 0
+}
+
+func detectBoardSubcomponentKind(
+	comp ComponentStatusMetrics,
+	catalog *entityCatalog,
+	classByIndex map[int]int64,
+) (subKind string, keepAsBoard bool) {
+	idx, isNumIdx := parsePositiveEntityIndex(comp.Index)
+	if isNumIdx && len(classByIndex) > 0 {
+		if class, ok := classByIndex[idx]; ok {
+			switch class {
+			case entPhysicalClassPowerSupply:
+				return "power", false
+			case entPhysicalClassFan:
+				return "fan", false
+			case entPhysicalClassChassis, entPhysicalClassBackplane, entPhysicalClassStack:
+				return "", true
+			}
+		}
+	}
+	if !shouldKeepBoardComponent(comp, classByIndex) {
+		return "", false
+	}
+	name := strings.TrimSpace(comp.Name)
+	var descr string
+	if isNumIdx && catalog != nil {
+		if name == "" {
+			name = catalog.lookupName(idx)
+		}
+		descr = catalog.lookupDescr(idx)
+	}
+	return inferBoardSubcomponentKind(name, descr), true
+}
+
+type dedicatedComponentAvailability struct {
+	hasPower      bool
+	hasKnownPower bool
+	hasFan        bool
+	hasKnownFan   bool
+}
+
+func scanDedicatedComponentAvailability(items []ComponentStatusMetrics, vendor string) dedicatedComponentAvailability {
+	var avail dedicatedComponentAvailability
+	for _, comp := range items {
+		kind := strings.ToLower(strings.TrimSpace(comp.Kind))
+		if kind != "power" && kind != "fan" {
+			continue
+		}
+		known := false
+		if comp.State != nil {
+			_, level := resolveComponentStatus(vendor, kind, *comp.State)
+			known = level != "" && level != "unknown"
+		}
+		if kind == "power" {
+			avail.hasPower = true
+			avail.hasKnownPower = avail.hasKnownPower || known
+		} else {
+			avail.hasFan = true
+			avail.hasKnownFan = avail.hasKnownFan || known
+		}
+	}
+	return avail
+}
+
+func scanBoardFallbackAvailability(
+	items []ComponentStatusMetrics,
+	vendor string,
+	isHuaweiFamily bool,
+	catalog *entityCatalog,
+	classByIndex map[int]int64,
+) (hasKnownPower, hasKnownFan bool) {
+	for _, comp := range items {
+		if strings.ToLower(strings.TrimSpace(comp.Kind)) != "board" || comp.State == nil {
+			continue
+		}
+		subKind, _ := detectBoardSubcomponentKind(comp, catalog, classByIndex)
+		if subKind != "power" && subKind != "fan" {
+			continue
+		}
+		var level string
+		if isHuaweiFamily {
+			_, level = resolveHuaweiBoardSubcomponentStatus(subKind, *comp.State)
+		} else {
+			_, level = resolveComponentStatus(vendor, subKind, *comp.State)
+		}
+		if level == "" || level == "unknown" {
+			continue
+		}
+		if subKind == "power" {
+			hasKnownPower = true
+		} else {
+			hasKnownFan = true
+		}
+	}
+	return hasKnownPower, hasKnownFan
+}
+
+func normalizeComponentEntry(
+	comp ComponentStatusMetrics,
+	vendor string,
+	isHuaweiFamily bool,
+	catalog *entityCatalog,
+	classByIndex map[int]int64,
+	preferBoardPowerFallback bool,
+	preferBoardFanFallback bool,
+	avail dedicatedComponentAvailability,
+) (ComponentStatusMetrics, bool) {
+	kind := strings.ToLower(strings.TrimSpace(comp.Kind))
+	if (kind == "power" && preferBoardPowerFallback && avail.hasPower) ||
+		(kind == "fan" && preferBoardFanFallback && avail.hasFan) {
+		return comp, false
+	}
+
+	reclassifiedFromBoard := false
+	if kind == "board" {
+		subKind, keepAsBoard := detectBoardSubcomponentKind(comp, catalog, classByIndex)
+		switch subKind {
+		case "power":
+			if !preferBoardPowerFallback {
+				return comp, false
+			}
+			comp.Kind = "power"
+			reclassifiedFromBoard = true
+		case "fan":
+			if !preferBoardFanFallback {
+				return comp, false
+			}
+			comp.Kind = "fan"
+			reclassifiedFromBoard = true
+		default:
+			if !keepAsBoard {
+				return comp, false
+			}
+		}
+	}
+
+	comp.Name = resolveComponentName(comp, catalog)
+	if reclassifiedFromBoard && strings.TrimSpace(comp.Name) == "" {
+		if idxStr := strings.TrimSpace(comp.Index); idxStr != "" {
+			comp.Name = fmt.Sprintf("%s %s", kindLabelZH(comp.Kind), idxStr)
+		}
+	}
+	if comp.State != nil {
+		if reclassifiedFromBoard && isHuaweiFamily {
+			comp.StatusLabel, comp.StatusLevel = resolveHuaweiBoardSubcomponentStatus(comp.Kind, *comp.State)
+		} else {
+			comp.StatusLabel, comp.StatusLevel = resolveComponentStatus(vendor, comp.Kind, *comp.State)
+		}
+	}
+	return comp, true
+}
+
 // enrichComponents 过滤板卡噪声实体，补齐人类可读名称，并映射厂商语义状态与等级。
 func enrichComponents(
 	items []ComponentStatusMetrics,
@@ -2501,70 +2790,31 @@ func enrichComponents(
 	if len(items) == 0 {
 		return nil
 	}
-	hasDedicatedPower, hasDedicatedFan := false, false
-	for _, comp := range items {
-		switch strings.ToLower(strings.TrimSpace(comp.Kind)) {
-		case "power":
-			hasDedicatedPower = true
-		case "fan":
-			hasDedicatedFan = true
-		}
-	}
+	avail := scanDedicatedComponentAvailability(items, vendor)
 	var classByIndex map[int]int64
 	if catalog != nil && hasNumericBoardIndex(items) {
 		classByIndex = catalog.classes()
 	}
 
+	isHuaweiFamily := snmpmib.IsHuaweiFamilyVendor(vendor)
+	hasKnownBoardPower, hasKnownBoardFan := scanBoardFallbackAvailability(items, vendor, isHuaweiFamily, catalog, classByIndex)
+	preferBoardPowerFallback := !avail.hasPower || (!avail.hasKnownPower && hasKnownBoardPower)
+	preferBoardFanFallback := !avail.hasFan || (!avail.hasKnownFan && hasKnownBoardFan)
+
 	out := make([]ComponentStatusMetrics, 0, len(items))
 	for _, comp := range items {
-		if !shouldKeepBoardComponent(comp, classByIndex) {
-			continue
+		normalized, keep := normalizeComponentEntry(
+			comp, vendor, isHuaweiFamily, catalog, classByIndex,
+			preferBoardPowerFallback, preferBoardFanFallback, avail,
+		)
+		if keep {
+			out = append(out, normalized)
 		}
-		comp.Name = resolveComponentName(comp, catalog)
-		reclassifiedFromBoard := false
-		if comp.Kind == "board" {
-			switch inferBoardSubcomponentKind(comp.Name) {
-			case "power":
-				if hasDedicatedPower {
-					continue
-				}
-				comp.Kind = "power"
-				reclassifiedFromBoard = true
-			case "fan":
-				if hasDedicatedFan {
-					continue
-				}
-				comp.Kind = "fan"
-				reclassifiedFromBoard = true
-			}
-		}
-		if comp.State != nil {
-			if reclassifiedFromBoard && normalizeCollectorToken(vendor) == "huawei" {
-				comp.StatusLabel, comp.StatusLevel = resolveHuaweiBoardSubcomponentStatus(comp.Kind, *comp.State)
-			} else {
-				comp.StatusLabel, comp.StatusLevel = resolveComponentStatus(vendor, comp.Kind, *comp.State)
-			}
-		}
-		out = append(out, comp)
 	}
 	if len(out) == 0 {
 		return nil
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		oi, oj := componentKindOrder(out[i].Kind), componentKindOrder(out[j].Kind)
-		if oi != oj {
-			return oi < oj
-		}
-		aiEmpty := strings.TrimSpace(out[i].Name) == ""
-		ajEmpty := strings.TrimSpace(out[j].Name) == ""
-		if aiEmpty != ajEmpty {
-			return !aiEmpty
-		}
-		if out[i].Name != out[j].Name {
-			return out[i].Name < out[j].Name
-		}
-		return out[i].Index < out[j].Index
-	})
+	sortComponents(out)
 	return out
 }
 
@@ -2653,36 +2903,108 @@ func resolveComponentStatus(vendor, kind string, state int64) (string, string) {
 	v := normalizeCollectorToken(vendor)
 	k := strings.ToLower(strings.TrimSpace(kind))
 	switch v {
-	case "huawei":
+	case "huawei", "futurematrix":
 		return resolveHuaweiComponentStatus(k, state)
 	case "h3c":
 		return resolveH3CComponentStatus(k, state)
 	default:
+		if snmpmib.IsHuaweiFamilyVendor(vendor) {
+			return resolveHuaweiComponentStatus(k, state)
+		}
 		return resolveDefaultComponentStatus(state)
 	}
 }
 
 var (
-	boardPowerNamePrefixes = []string{"POWER", "PWR", "PSU", "PAC", "PDC"}
+	boardPowerNamePrefixes = []string{"POWER", "PWR", "PSU", "PAC", "PDC", "RPS"}
 	boardFanNamePrefixes   = []string{"FAN"}
 )
 
-func inferBoardSubcomponentKind(name string) string {
-	upper := strings.ToUpper(strings.TrimSpace(name))
+func splitUpperAlnumTokens(value string) []string {
+	upper := strings.ToUpper(strings.TrimSpace(value))
 	if upper == "" {
-		return ""
+		return nil
 	}
-	for _, prefix := range boardPowerNamePrefixes {
-		if strings.HasPrefix(upper, prefix) {
-			return "power"
+	return strings.FieldsFunc(upper, func(r rune) bool {
+		return !((r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'))
+	})
+}
+
+func hasBoardSubcomponentExclusion(value string) bool {
+	for _, tok := range splitUpperAlnumTokens(value) {
+		switch {
+		case tok == "POE",
+			tok == "OPTICAL",
+			tok == "TXPOWER",
+			tok == "RXPOWER",
+			tok == "TRANSCEIVER",
+			tok == "SFP",
+			tok == "QSFP",
+			tok == "XFP",
+			tok == "GIGABIT",
+			tok == "ETHERNET",
+			tok == "PORT",
+			tok == "PORTS",
+			tok == "INTERFACE":
+			return true
+		case strings.HasPrefix(tok, "GIGABIT"),
+			strings.HasPrefix(tok, "ETHERNET"),
+			strings.HasPrefix(tok, "TRANSCEIVER"),
+			strings.HasPrefix(tok, "TXPOWER"),
+			strings.HasPrefix(tok, "RXPOWER"),
+			strings.HasPrefix(tok, "OPTICAL"),
+			strings.HasPrefix(tok, "QSFP"),
+			strings.HasPrefix(tok, "SFP"),
+			strings.HasPrefix(tok, "XFP"),
+			strings.HasPrefix(tok, "PORT"):
+			return true
 		}
 	}
-	for _, prefix := range boardFanNamePrefixes {
-		if strings.HasPrefix(upper, prefix) {
-			return "fan"
+	return false
+}
+
+func matchPrefixExactOrDigit(tok, prefix string) bool {
+	if tok == prefix {
+		return true
+	}
+	if !strings.HasPrefix(tok, prefix) || len(tok) <= len(prefix) {
+		return false
+	}
+	next := tok[len(prefix)]
+	return next >= '0' && next <= '9'
+}
+
+func matchBoardPowerToken(tok string) bool {
+	for _, prefix := range boardPowerNamePrefixes {
+		if matchPrefixExactOrDigit(tok, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchBoardSubcomponentText(value string) string {
+	for _, tok := range splitUpperAlnumTokens(value) {
+		if matchBoardPowerToken(tok) {
+			return "power"
+		}
+		for _, prefix := range boardFanNamePrefixes {
+			if matchPrefixExactOrDigit(tok, prefix) {
+				return "fan"
+			}
 		}
 	}
 	return ""
+}
+
+func inferBoardSubcomponentKind(name, descr string) string {
+	if hasBoardSubcomponentExclusion(name) || hasBoardSubcomponentExclusion(descr) {
+		return ""
+	}
+	if kind := matchBoardSubcomponentText(name); kind != "" {
+		return kind
+	}
+	return matchBoardSubcomponentText(descr)
 }
 
 func resolveHuaweiBoardSubcomponentStatus(kind string, state int64) (string, string) {

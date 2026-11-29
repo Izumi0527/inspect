@@ -65,6 +65,62 @@ func TestListTemplates_ShouldFilterVendorsForObjectDeviceTypes(t *testing.T) {
 	}
 }
 
+func TestListTemplates_ShouldFilterVendorsCaseInsensitivelyAndEscapeJSON(t *testing.T) {
+	t.Run("Vendor=FutureMatrix 生成 LOWER(v)=LOWER 与 JSON 参数", func(t *testing.T) {
+		db, mock, cleanup := newGormDBWithSqlmock(t)
+		defer cleanup()
+
+		svc := inspection.NewService(db, zap.NewNop())
+
+		vendorFilterPattern := `COALESCE\(device_types->'vendors','\[\]'::jsonb\) @> .*LOWER\(v\) = LOWER\(\$\d+\)`
+		countSQL := `SELECT count\(\*\) FROM "inspection_templates".*` + vendorFilterPattern
+		selectSQL := `SELECT .* FROM "inspection_templates".*` + vendorFilterPattern
+
+		mock.ExpectQuery(countSQL).
+			WithArgs("%FutureMatrix%", "%FutureMatrix%", `["FutureMatrix"]`, "FutureMatrix").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+		mock.ExpectQuery(selectSQL).
+			WithArgs("%FutureMatrix%", "%FutureMatrix%", `["FutureMatrix"]`, "FutureMatrix", 20).
+			WillReturnRows(sqlmock.NewRows([]string{
+				"id", "name", "description", "category", "device_types", "check_items", "is_default", "is_active", "created_at", "updated_at",
+			}))
+
+		if _, err := svc.List(context.Background(), inspection.TemplateFilters{Vendor: "FutureMatrix"}, inspection.Pagination{Page: 1, PageSize: 20}); err != nil {
+			t.Fatalf("List(FutureMatrix): %v", err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("sqlmock expectations: %v", err)
+		}
+	})
+
+	t.Run(`Vendor=a"b 正确转义为 ["a\"b"] 避免非法 JSON`, func(t *testing.T) {
+		db, mock, cleanup := newGormDBWithSqlmock(t)
+		defer cleanup()
+
+		svc := inspection.NewService(db, zap.NewNop())
+
+		vendorFilterPattern := `COALESCE\(device_types->'vendors','\[\]'::jsonb\) @> .*LOWER\(v\) = LOWER\(\$\d+\)`
+		countSQL := `SELECT count\(\*\) FROM "inspection_templates".*` + vendorFilterPattern
+		selectSQL := `SELECT .* FROM "inspection_templates".*` + vendorFilterPattern
+
+		mock.ExpectQuery(countSQL).
+			WithArgs(`%a"b%`, `%a"b%`, `["a\"b"]`, `a"b`).
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+		mock.ExpectQuery(selectSQL).
+			WithArgs(`%a"b%`, `%a"b%`, `["a\"b"]`, `a"b`, 20).
+			WillReturnRows(sqlmock.NewRows([]string{
+				"id", "name", "description", "category", "device_types", "check_items", "is_default", "is_active", "created_at", "updated_at",
+			}))
+
+		if _, err := svc.List(context.Background(), inspection.TemplateFilters{Vendor: `a"b`}, inspection.Pagination{Page: 1, PageSize: 20}); err != nil {
+			t.Fatalf(`List(a"b): %v`, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("sqlmock expectations: %v", err)
+		}
+	})
+}
+
 func newGormDBWithSqlmock(t *testing.T) (*gorm.DB, sqlmock.Sqlmock, func()) {
 	t.Helper()
 

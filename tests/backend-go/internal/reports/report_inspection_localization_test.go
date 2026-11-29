@@ -18,6 +18,26 @@ func writeInspectionReport(path string, format string, data reports.InspectionRe
 //go:linkname resolveInspectionTaskName github.com/your-org/inspect-system/backend-go/internal/reports.resolveInspectionTaskName
 func resolveInspectionTaskName(reportTitle string, inspectionRowName *string) string
 
+//go:linkname localizeVendor github.com/your-org/inspect-system/backend-go/internal/reports.localizeVendor
+func localizeVendor(value string) string
+
+func TestLocalizeVendor_HuaweiAndFutureMatrix(t *testing.T) {
+	cases := map[string]string{
+		"huawei":        "华为",
+		"Huawei":        "华为",
+		"futurematrix":  "FutureMatrix",
+		"future_matrix": "FutureMatrix",
+		"future-matrix": "FutureMatrix",
+		"huarong":       "FutureMatrix",
+		"h3c":           "H3C",
+	}
+	for input, want := range cases {
+		if got := localizeVendor(input); got != want {
+			t.Errorf("localizeVendor(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestResolveInspectionTaskName_PrefersRealTaskNameOverDefaultTitle(t *testing.T) {
 	strPtr := func(s string) *string { return &s }
 

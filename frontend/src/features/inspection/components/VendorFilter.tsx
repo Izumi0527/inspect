@@ -22,6 +22,7 @@ const ALL_VENDOR_VALUE = 'all'
 const VENDORS = [
   { value: ALL_VENDOR_VALUE, label: '厂商' },
   { value: 'Huawei', label: 'Huawei' },
+  { value: 'FutureMatrix', label: 'FutureMatrix' },
   { value: 'H3C', label: 'H3C' },
 ]
 

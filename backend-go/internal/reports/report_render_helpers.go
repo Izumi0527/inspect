@@ -57,6 +57,8 @@ func localizeVendor(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "huawei":
 		return "华为"
+	case "futurematrix", "future_matrix", "future-matrix", "huarong":
+		return "FutureMatrix"
 	case "cisco":
 		return "思科"
 	case "ruijie":

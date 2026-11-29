@@ -1044,16 +1044,17 @@ func (s *Service) List(ctx context.Context, filters TemplateFilters, pagination 
 	if filters.Vendor != "" {
 		// Vendor 搜索：
 		// 1) 兼容旧逻辑：在 name 或 description 中模糊匹配关键词
-		// 2) 兼容内置模板：device_types 可能为对象，包含 vendors 数组
+		// 2) 兼容内置模板：device_types 可能为对象，包含 vendors 数组（支持大小写不敏感匹配）
 		vendor := strings.TrimSpace(filters.Vendor)
 		if vendor != "" {
 			vendorPattern := "%" + vendor + "%"
-			vendorJSON := fmt.Sprintf(`["%s"]`, vendor)
+			vendorJSON := marshalJSONStringArray(vendor)
 			query = query.Where(
-				"(name ILIKE ? OR description ILIKE ? OR COALESCE(device_types->'vendors','[]'::jsonb) @> ?)",
+				"(name ILIKE ? OR description ILIKE ? OR COALESCE(device_types->'vendors','[]'::jsonb) @> ? OR CASE WHEN jsonb_typeof(device_types) = 'object' AND jsonb_typeof(device_types->'vendors') = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(device_types->'vendors') AS v WHERE LOWER(v) = LOWER(?)) ELSE FALSE END)",
 				vendorPattern,
 				vendorPattern,
 				vendorJSON,
+				vendor,
 			)
 		}
 	}
@@ -1064,7 +1065,7 @@ func (s *Service) List(ctx context.Context, filters TemplateFilters, pagination 
 		// - 历史：{"vendors":[...],"device_types":[...]}
 		deviceType := strings.TrimSpace(filters.DeviceType)
 		if deviceType != "" {
-			filterJSON := fmt.Sprintf(`["%s"]`, deviceType)
+			filterJSON := marshalJSONStringArray(deviceType)
 			query = query.Where(
 				`((jsonb_typeof(device_types) = 'array' AND device_types @> ?) OR (jsonb_typeof(device_types) = 'object' AND COALESCE(device_types->'device_types','[]'::jsonb) @> ?))`,
 				filterJSON,
@@ -1409,4 +1410,12 @@ func (s *Service) UpdateInspectionStats(ctx context.Context, inspectionID int, t
 	}
 
 	return nil
+}
+
+func marshalJSONStringArray(value string) string {
+	encoded, err := json.Marshal([]string{value})
+	if err != nil {
+		return "[]"
+	}
+	return string(encoded)
 }

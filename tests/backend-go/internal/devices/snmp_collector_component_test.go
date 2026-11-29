@@ -3,9 +3,11 @@ package devices_test
 import (
 	"math"
 	"testing"
+	"time"
 	_ "unsafe"
 
 	"github.com/gosnmp/gosnmp"
+	"go.uber.org/zap"
 
 	devices "github.com/your-org/inspect-system/backend-go/internal/devices"
 	"github.com/your-org/inspect-system/backend-go/internal/snmpmib"
@@ -31,6 +33,9 @@ func enrichOpticalTransceivers(items []devices.OpticalTransceiverMetrics, vendor
 
 //go:linkname enrichComponents github.com/your-org/inspect-system/backend-go/internal/devices.enrichComponents
 func enrichComponents(items []devices.ComponentStatusMetrics, vendor string, catalog *entityCatalogOpaque) []devices.ComponentStatusMetrics
+
+//go:linkname collectMetricsWithClient github.com/your-org/inspect-system/backend-go/internal/devices.(*SNMPCollector).collectMetricsWithClient
+func collectMetricsWithClient(collector *devices.SNMPCollector, client collectorSNMPClient, ipAddress, vendor string, registry *snmpmib.Registry, start time.Time) (*devices.SNMPMetrics, error)
 
 func catalogEntry(id, oid, valueType, unit string) snmpmib.CatalogOID {
 	return snmpmib.CatalogOID{ID: id, Name: id, OID: oid, Method: "bulkwalk", ValueType: valueType, Unit: unit}
@@ -480,6 +485,516 @@ func TestEnrichComponents_FiltersBoardNoiseAndMapsVendorSemantics(t *testing.T) 
 		for _, c := range gotWithDedicated {
 			if c.Kind == "board" && (c.Name == "POWER Card 0/PWR1" || c.Name == "FAN Card 0/FAN1") {
 				t.Fatalf("unexpected duplicated board subcomponent: %+v", c)
+			}
+		}
+	})
+
+	t.Run("HUAWEI S5720 hwEntityPwrState为空时按class=6与非前缀名识别电源且过滤容器端口", func(t *testing.T) {
+		descrOID := reg.Common.System.EntPhysicalDescr.OID
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				classOID: {
+					walkPDU(classOID, 201326593, 3, gosnmp.Integer),  // chassis
+					walkPDU(classOID, 201326594, 6, gosnmp.Integer),  // powerSupply (named)
+					walkPDU(classOID, 201326595, 6, gosnmp.Integer),  // powerSupply (unnamed long index)
+					walkPDU(classOID, 201326596, 9, gosnmp.Integer),  // module -> Slot 0 Power 2 via descr
+					walkPDU(classOID, 201326597, 5, gosnmp.Integer),  // container -> drop
+					walkPDU(classOID, 201326598, 10, gosnmp.Integer), // port -> drop
+				},
+				nameOID: {
+					walkPDU(nameOID, 201326593, []byte("S5720-52X-PWR-SI-AC"), gosnmp.OctetString),
+					walkPDU(nameOID, 201326594, []byte("150W AC Power Module"), gosnmp.OctetString),
+					walkPDU(nameOID, 201326596, []byte("Slot 0 Power 2"), gosnmp.OctetString),
+					walkPDU(nameOID, 201326597, []byte("Power Slot 1"), gosnmp.OctetString),
+				},
+				descrOID: {
+					walkPDU(descrOID, 201326596, []byte("150W AC Power Module"), gosnmp.OctetString),
+				},
+			},
+		}
+		catalog := newEntityCatalog(client, reg)
+		items := []devices.ComponentStatusMetrics{
+			{Index: "201326593", Kind: "board", State: i64(3)},
+			{Index: "201326594", Kind: "board", State: i64(3)}, // enabled -> normal
+			{Index: "201326595", Kind: "board", State: i64(2)}, // disabled -> critical, fallback name "电源 201326595"
+			{Index: "201326596", Kind: "board", State: i64(1)}, // notSupported -> unknown
+			{Index: "201326597", Kind: "board", State: i64(3)}, // container -> dropped
+			{Index: "201326598", Kind: "board", State: i64(3)}, // port -> dropped
+		}
+
+		got := enrichComponents(items, "huawei", catalog)
+		if len(got) != 4 {
+			t.Fatalf("len(got) = %d, want 4: %+v", len(got), got)
+		}
+		byIdx := make(map[string]devices.ComponentStatusMetrics, len(got))
+		for _, c := range got {
+			byIdx[c.Index] = c
+		}
+		if c := byIdx["201326594"]; c.Kind != "power" || c.Name != "150W AC Power Module" || c.StatusLabel != "正常供电" || c.StatusLevel != "normal" {
+			t.Fatalf("power 201326594 = %+v", c)
+		}
+		if c := byIdx["201326595"]; c.Kind != "power" || c.Name != "电源 201326595" || c.StatusLabel != "未供电/异常" || c.StatusLevel != "critical" {
+			t.Fatalf("power 201326595 = %+v", c)
+		}
+		if c := byIdx["201326596"]; c.Kind != "power" || c.Name != "Slot 0 Power 2" || c.StatusLabel != "未安装/不支持" || c.StatusLevel != "unknown" {
+			t.Fatalf("power 201326596 = %+v", c)
+		}
+		if _, leaked := byIdx["201326597"]; leaked {
+			t.Fatalf("container class=5 leaked: %+v", byIdx["201326597"])
+		}
+		if _, leaked := byIdx["201326598"]; leaked {
+			t.Fatalf("port class=10 leaked: %+v", byIdx["201326598"])
+		}
+	})
+
+	t.Run("HUAWEI S5720 hwEntityPwrState全为4(unknown)时自动回退采用hwEntityOperStatus有效电源", func(t *testing.T) {
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				classOID: {
+					walkPDU(classOID, 201326593, 3, gosnmp.Integer),
+					walkPDU(classOID, 201326594, 6, gosnmp.Integer),
+					walkPDU(classOID, 201326595, 6, gosnmp.Integer),
+				},
+				nameOID: {
+					walkPDU(nameOID, 201326593, []byte("S5720-28P-PWR-LI-AC"), gosnmp.OctetString),
+					walkPDU(nameOID, 201326594, []byte("PWR1"), gosnmp.OctetString),
+					walkPDU(nameOID, 201326595, []byte("PWR2"), gosnmp.OctetString),
+				},
+			},
+		}
+		catalog := newEntityCatalog(client, reg)
+		items := []devices.ComponentStatusMetrics{
+			{Index: "1", Kind: "power", State: i64(4)}, // unknown placeholder
+			{Index: "2", Kind: "power", State: i64(4)}, // unknown placeholder
+			{Index: "201326593", Kind: "board", State: i64(3)},
+			{Index: "201326594", Kind: "board", State: i64(3)}, // normal
+			{Index: "201326595", Kind: "board", State: i64(2)}, // critical
+		}
+
+		got := enrichComponents(items, "huawei", catalog)
+		if len(got) != 3 {
+			t.Fatalf("len(got) = %d, want 3 (2 unknown dedicated dropped, 2 board power promoted, 1 board): %+v", len(got), got)
+		}
+		powers := 0
+		for _, c := range got {
+			if c.Kind == "power" {
+				powers++
+				if c.StatusLevel == "unknown" {
+					t.Fatalf("unexpected unknown power retained: %+v", c)
+				}
+			}
+		}
+		if powers != 2 {
+			t.Fatalf("powers = %d, want 2: %+v", powers, got)
+		}
+	})
+
+	t.Run("防误判_PoE与光功率与class5电源槽位不得归位为power", func(t *testing.T) {
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				classOID: {
+					walkPDU(classOID, 1001, 9, gosnmp.Integer), // PoE Power Card (module)
+					walkPDU(classOID, 1002, 9, gosnmp.Integer), // Optical TxPower (module)
+					walkPDU(classOID, 1003, 5, gosnmp.Integer), // Power Slot 1 (container)
+				},
+				nameOID: {
+					walkPDU(nameOID, 1001, []byte("PoE Power Card"), gosnmp.OctetString),
+					walkPDU(nameOID, 1002, []byte("Optical TxPower"), gosnmp.OctetString),
+					walkPDU(nameOID, 1003, []byte("Power Slot 1"), gosnmp.OctetString),
+				},
+			},
+		}
+		catalog := newEntityCatalog(client, reg)
+		items := []devices.ComponentStatusMetrics{
+			{Index: "1001", Kind: "board", State: i64(3)},
+			{Index: "1002", Kind: "board", State: i64(3)},
+			{Index: "1003", Kind: "board", State: i64(3)},
+		}
+
+		got := enrichComponents(items, "huawei", catalog)
+		if len(got) != 2 {
+			t.Fatalf("len(got) = %d, want 2 boards (PoE/Optical kept as board, container dropped): %+v", len(got), got)
+		}
+		for _, c := range got {
+			if c.Kind == "power" {
+				t.Fatalf("misclassified non-PSU item as power: %+v", c)
+			}
+		}
+	})
+
+	t.Run("FutureMatrix_S5736以vendor=futurematrix传入enrichComponents正常识别", func(t *testing.T) {
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				classOID: {
+					walkPDU(classOID, 67108867, 3, gosnmp.Integer),
+					walkPDU(classOID, 67190797, 9, gosnmp.Integer),
+					walkPDU(classOID, 67223565, 9, gosnmp.Integer),
+				},
+				nameOID: {
+					walkPDU(nameOID, 67108867, []byte("FutureMatrix S5736 Routing Switch"), gosnmp.OctetString),
+					walkPDU(nameOID, 67190797, []byte("POWER Card 0/PWR1"), gosnmp.OctetString),
+					walkPDU(nameOID, 67223565, []byte("FAN Card 0/FAN1"), gosnmp.OctetString),
+				},
+			},
+		}
+		catalog := newEntityCatalog(client, reg)
+		items := []devices.ComponentStatusMetrics{
+			{Index: "67108867", Kind: "board", State: i64(3)},
+			{Index: "67190797", Kind: "board", State: i64(3)},
+			{Index: "67223565", Kind: "board", State: i64(3)},
+		}
+		got := enrichComponents(items, "futurematrix", catalog)
+		if len(got) != 3 {
+			t.Fatalf("len(got) = %d, want 3: %+v", len(got), got)
+		}
+		counts := map[string]int{}
+		for _, c := range got {
+			counts[c.Kind]++
+			if c.StatusLevel != "normal" {
+				t.Fatalf("unexpected non-normal component for futurematrix: %+v", c)
+			}
+		}
+		if counts["fan"] != 1 || counts["power"] != 1 || counts["board"] != 1 {
+			t.Fatalf("counts = %+v, want fan=1 power=1 board=1", counts)
+		}
+	})
+}
+
+func TestCollectComponents_HuaweiLegacyDevMPowerFallbackAndFutureMatrixIsolation(t *testing.T) {
+	reg, err := snmpmib.DefaultRegistry()
+	if err != nil {
+		t.Fatalf("DefaultRegistry() error = %v", err)
+	}
+	collector := devices.NewSNMPCollectorWithRegistry(zap.NewNop(), reg)
+	legacyPowerOID := "1.3.6.1.4.1.2011.2.23.1.9.1.2.1.2"
+	operOID := "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.2"
+	classOID := reg.Common.System.EntPhysicalClass.OID
+	nameOID := reg.Common.System.EntPhysicalName.OID
+
+	t.Run("华为设备无power部件时兜底采集hwdevMPowerStatus且3映射为未安装", func(t *testing.T) {
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				operOID: {
+					walkPDU(operOID, 1, 3, gosnmp.Integer),
+				},
+				classOID: {
+					walkPDU(classOID, 1, 3, gosnmp.Integer),
+				},
+				nameOID: {
+					walkPDU(nameOID, 1, []byte("S5700-28P-LI-AC"), gosnmp.OctetString),
+				},
+				legacyPowerOID: {
+					{Name: "." + legacyPowerOID + ".0.1", Type: gosnmp.Integer, Value: 1},
+					{Name: "." + legacyPowerOID + ".0.2", Type: gosnmp.Integer, Value: 2},
+					{Name: "." + legacyPowerOID + ".0.3", Type: gosnmp.Integer, Value: 3},
+				},
+			},
+		}
+		metrics := &devices.SNMPMetrics{}
+		diag := &devices.SNMPCollectionDiagnostics{}
+		collectComponentsWithDeviceContext(
+			collector,
+			client,
+			metrics,
+			reg,
+			"huawei",
+			".1.3.6.1.4.1.2011.2.23.169",
+			"Huawei Versatile Routing Platform Software",
+			newEntityCatalog(client, reg),
+			diag,
+		)
+		powers := map[string]devices.ComponentStatusMetrics{}
+		for _, c := range metrics.Components {
+			if c.Kind == "power" {
+				powers[c.Index] = c
+			}
+		}
+		if len(powers) != 3 {
+			t.Fatalf("len(powers) = %d, want 3: %+v", len(powers), metrics.Components)
+		}
+		if p := powers["0.1"]; p.Name != "电源 0.1" || p.StatusLabel != "正常供电" || p.StatusLevel != "normal" {
+			t.Fatalf("power 0.1 = %+v", p)
+		}
+		if p := powers["0.2"]; p.Name != "电源 0.2" || p.StatusLabel != "未供电/异常" || p.StatusLevel != "critical" {
+			t.Fatalf("power 0.2 = %+v", p)
+		}
+		if p := powers["0.3"]; p.Name != "电源 0.3" || p.StatusLabel != "未安装" || p.StatusLevel != "unknown" {
+			t.Fatalf("power 0.3 = %+v (state=3 must be 未安装/unknown, not 休眠/备用)", p)
+		}
+		foundDiag := false
+		for _, cand := range diag.Candidates {
+			if cand.CandidateID == "huawei_lswdevm_power_state" && cand.Status == "hit" {
+				foundDiag = true
+			}
+		}
+		if !foundDiag {
+			t.Fatalf("missing huawei_lswdevm_power_state diagnostic hit: %+v", diag.Candidates)
+		}
+	})
+
+	t.Run("FutureMatrix(56813)无power时严禁触发2011传统电源兜底", func(t *testing.T) {
+		fmOperOID := "1.3.6.1.4.1.56813.5.25.31.1.1.1.1.2"
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				fmOperOID: {
+					walkPDU(fmOperOID, 67108867, 3, gosnmp.Integer),
+				},
+				classOID: {
+					walkPDU(classOID, 67108867, 3, gosnmp.Integer),
+				},
+				nameOID: {
+					walkPDU(nameOID, 67108867, []byte("FutureMatrix S5736 Routing Switch"), gosnmp.OctetString),
+				},
+				legacyPowerOID: {
+					{Name: "." + legacyPowerOID + ".0.1", Type: gosnmp.Integer, Value: 1},
+				},
+			},
+		}
+		metrics := &devices.SNMPMetrics{}
+		collectComponentsWithDeviceContext(
+			collector,
+			client,
+			metrics,
+			reg,
+			"futurematrix",
+			".1.3.6.1.4.1.56813.2.23.811",
+			"FutureMatrix S5736-S24T4XC Software",
+			newEntityCatalog(client, reg),
+			nil,
+		)
+		for _, c := range metrics.Components {
+			if c.Kind == "power" {
+				t.Fatalf("futurematrix should not receive 2011 legacy power fallback: %+v", c)
+			}
+		}
+		for _, called := range client.bulkWalkCalls {
+			if called == legacyPowerOID {
+				t.Fatalf("futurematrix must never query 2011 hwdevMPowerStatus OID %s", legacyPowerOID)
+			}
+		}
+	})
+
+	t.Run("完整CollectMetrics流程识别FutureMatrix S5736电源风扇单板", func(t *testing.T) {
+		fmOperOID := "1.3.6.1.4.1.56813.5.25.31.1.1.1.1.2"
+		fmCPUOID := "1.3.6.1.4.1.56813.5.25.31.1.1.1.1.5"
+		sysObjOID := reg.Common.System.SysObjectID.OID
+		sysDescrOID := reg.Common.Probe.SysDescr.OID
+		client := &fakeCollectorSNMPClient{
+			getPackets: map[string]*gosnmp.SnmpPacket{
+				sysObjOID: {
+					Variables: []gosnmp.SnmpPDU{
+						{Name: sysObjOID, Type: gosnmp.ObjectIdentifier, Value: ".1.3.6.1.4.1.56813.2.23.811"},
+					},
+				},
+				sysDescrOID: {
+					Variables: []gosnmp.SnmpPDU{
+						{Name: sysDescrOID, Type: gosnmp.OctetString, Value: []byte("FutureMatrix S5736-S24T4XC\r\nVRP (R) software, Version 5.170 (FutureMatrix S5736-S24T4XC V200R025C00)")},
+					},
+				},
+			},
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				fmCPUOID: {
+					walkPDU(fmCPUOID, 67108873, 18, gosnmp.Integer),
+				},
+				fmOperOID: {
+					walkPDU(fmOperOID, 67108867, 3, gosnmp.Integer),
+					walkPDU(fmOperOID, 67190797, 3, gosnmp.Integer),
+					walkPDU(fmOperOID, 67223565, 3, gosnmp.Integer),
+				},
+				classOID: {
+					walkPDU(classOID, 67108867, 3, gosnmp.Integer),
+					walkPDU(classOID, 67190797, 9, gosnmp.Integer),
+					walkPDU(classOID, 67223565, 9, gosnmp.Integer),
+				},
+				nameOID: {
+					walkPDU(nameOID, 67108867, []byte("FutureMatrix S5736 Routing Switch"), gosnmp.OctetString),
+					walkPDU(nameOID, 67190797, []byte("POWER Card 0/PWR1"), gosnmp.OctetString),
+					walkPDU(nameOID, 67223565, []byte("FAN Card 0/FAN1"), gosnmp.OctetString),
+				},
+			},
+		}
+		metrics, err := collectMetricsWithClient(collector, client, "10.0.0.1", "futurematrix", reg, time.Now())
+		if err != nil {
+			t.Fatalf("collectMetricsWithClient error = %v", err)
+		}
+		if metrics.Diagnostics == nil || metrics.Diagnostics.EffectiveVendor != "futurematrix" {
+			t.Fatalf("Diagnostics = %+v, want EffectiveVendor=futurematrix", metrics.Diagnostics)
+		}
+		counts := map[string]int{}
+		for _, c := range metrics.Components {
+			counts[c.Kind]++
+		}
+		if counts["fan"] != 1 || counts["power"] != 1 || counts["board"] != 1 {
+			t.Fatalf("counts = %+v, want fan=1 power=1 board=1; components=%+v", counts, metrics.Components)
+		}
+	})
+
+	t.Run("Fanless_Switch_Board无论是否有class都保留为board不误判为fan", func(t *testing.T) {
+		i64 := func(v int64) *int64 { return &v }
+		clientWithClass := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				classOID: {
+					walkPDU(classOID, 1001, 9, gosnmp.Integer),
+				},
+				nameOID: {
+					walkPDU(nameOID, 1001, []byte("Fanless Switch Board"), gosnmp.OctetString),
+				},
+			},
+		}
+		gotWithClass := enrichComponents([]devices.ComponentStatusMetrics{
+			{Index: "1001", Kind: "board", State: i64(3)},
+		}, "huawei", newEntityCatalog(clientWithClass, reg))
+		if len(gotWithClass) != 1 || gotWithClass[0].Kind != "board" {
+			t.Fatalf("with class=9 got %+v, want single board", gotWithClass)
+		}
+
+		clientNoClass := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				nameOID: {
+					walkPDU(nameOID, 1002, []byte("Fanless Switch Board"), gosnmp.OctetString),
+				},
+			},
+		}
+		gotNoClass := enrichComponents([]devices.ComponentStatusMetrics{
+			{Index: "1002", Kind: "board", State: i64(3)},
+		}, "huawei", newEntityCatalog(clientNoClass, reg))
+		if len(gotNoClass) != 1 || gotNoClass[0].Kind != "board" {
+			t.Fatalf("without class got %+v, want single board", gotNoClass)
+		}
+	})
+
+	t.Run("专用电源表混合行(1=正常+4=未知)并存class=6时保留专表2行不重复计入class=6", func(t *testing.T) {
+		i64 := func(v int64) *int64 { return &v }
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				classOID: {
+					walkPDU(classOID, 201326593, 3, gosnmp.Integer),
+					walkPDU(classOID, 201326594, 6, gosnmp.Integer),
+				},
+				nameOID: {
+					walkPDU(nameOID, 201326593, []byte("S5720-28P-PWR-LI-AC"), gosnmp.OctetString),
+					walkPDU(nameOID, 201326594, []byte("PWR1"), gosnmp.OctetString),
+				},
+			},
+		}
+		items := []devices.ComponentStatusMetrics{
+			{Index: "1", Kind: "power", State: i64(1)},
+			{Index: "2", Kind: "power", State: i64(4)},
+			{Index: "201326593", Kind: "board", State: i64(3)},
+			{Index: "201326594", Kind: "board", State: i64(3)},
+		}
+		got := enrichComponents(items, "huawei", newEntityCatalog(client, reg))
+		powers := make([]devices.ComponentStatusMetrics, 0)
+		boards := make([]devices.ComponentStatusMetrics, 0)
+		for _, c := range got {
+			switch c.Kind {
+			case "power":
+				powers = append(powers, c)
+			case "board":
+				boards = append(boards, c)
+			}
+		}
+		if len(powers) != 2 || len(boards) != 1 {
+			t.Fatalf("powers=%d boards=%d (want 2 powers, 1 board): %+v", len(powers), len(boards), got)
+		}
+		if powers[0].Index != "1" || powers[1].Index != "2" {
+			t.Fatalf("unexpected dedicated power indices: %+v", powers)
+		}
+	})
+
+	t.Run("hwEntityPwrState全返回4=unknown且board无电源时华为走hwdevMPowerStatus兜底并替换unknown占位行", func(t *testing.T) {
+		pwrOID := "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6"
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				pwrOID: {
+					walkPDU(pwrOID, 1, 4, gosnmp.Integer),
+					walkPDU(pwrOID, 2, 4, gosnmp.Integer),
+				},
+				operOID: {
+					walkPDU(operOID, 1, 3, gosnmp.Integer),
+				},
+				classOID: {
+					walkPDU(classOID, 1, 3, gosnmp.Integer),
+				},
+				nameOID: {
+					walkPDU(nameOID, 1, []byte("S5700-28P-LI-AC"), gosnmp.OctetString),
+				},
+				legacyPowerOID: {
+					{Name: "." + legacyPowerOID + ".0.1", Type: gosnmp.Integer, Value: 1},
+					{Name: "." + legacyPowerOID + ".0.2", Type: gosnmp.Integer, Value: 2},
+				},
+			},
+		}
+		metrics := &devices.SNMPMetrics{}
+		collectComponentsWithDeviceContext(
+			collector,
+			client,
+			metrics,
+			reg,
+			"huawei",
+			".1.3.6.1.4.1.2011.2.23.169",
+			"Huawei Versatile Routing Platform Software",
+			newEntityCatalog(client, reg),
+			nil,
+		)
+		powers := map[string]devices.ComponentStatusMetrics{}
+		for _, c := range metrics.Components {
+			if c.Kind == "power" {
+				powers[c.Index] = c
+			}
+		}
+		if len(powers) != 2 {
+			t.Fatalf("len(powers) = %d, want 2 (unknown placeholders must be replaced): %+v", len(powers), metrics.Components)
+		}
+		if _, hasPlaceholder := powers["1"]; hasPlaceholder {
+			t.Fatalf("unknown placeholder 1 should have been replaced: %+v", powers)
+		}
+		if p := powers["0.1"]; p.StatusLabel != "正常供电" || p.StatusLevel != "normal" {
+			t.Fatalf("legacy power 0.1 = %+v", p)
+		}
+		if p := powers["0.2"]; p.StatusLabel != "未供电/异常" || p.StatusLevel != "critical" {
+			t.Fatalf("legacy power 0.2 = %+v", p)
+		}
+	})
+
+	t.Run("显式vendor=futurematrix且空sysObjectID+VRP_sysDescr不触发2011传统电源兜底", func(t *testing.T) {
+		fmOperOID := "1.3.6.1.4.1.56813.5.25.31.1.1.1.1.2"
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				fmOperOID: {
+					walkPDU(fmOperOID, 67108867, 3, gosnmp.Integer),
+				},
+				classOID: {
+					walkPDU(classOID, 67108867, 3, gosnmp.Integer),
+				},
+				nameOID: {
+					walkPDU(nameOID, 67108867, []byte("FutureMatrix S5736 Routing Switch"), gosnmp.OctetString),
+				},
+				legacyPowerOID: {
+					{Name: "." + legacyPowerOID + ".0.1", Type: gosnmp.Integer, Value: 1},
+				},
+			},
+		}
+		metrics := &devices.SNMPMetrics{}
+		collectComponentsWithDeviceContext(
+			collector,
+			client,
+			metrics,
+			reg,
+			"futurematrix",
+			"",
+			"VRP (R) software, Version 5.170",
+			newEntityCatalog(client, reg),
+			nil,
+		)
+		for _, c := range metrics.Components {
+			if c.Kind == "power" {
+				t.Fatalf("explicit futurematrix with VRP sysDescr should not receive 2011 power fallback: %+v", c)
+			}
+		}
+		for _, called := range client.bulkWalkCalls {
+			if called == legacyPowerOID {
+				t.Fatalf("explicit futurematrix must never query 2011 OID %s", legacyPowerOID)
 			}
 		}
 	})

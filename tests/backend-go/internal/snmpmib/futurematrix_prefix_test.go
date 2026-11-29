@@ -67,17 +67,58 @@ func TestRegistry_FutureMatrixEnterpriseMappingAndCatalog(t *testing.T) {
 	}
 
 	t.Run("ResolveVendor与ResolveEnterprisePrefix覆盖56813和FutureMatrix别名", func(t *testing.T) {
-		if got := registry.ResolveVendor("FutureMatrix"); got != "huawei" {
-			t.Fatalf("ResolveVendor(FutureMatrix) = %q, want huawei", got)
+		if got := registry.ResolveVendor("FutureMatrix"); got != "futurematrix" {
+			t.Fatalf("ResolveVendor(FutureMatrix) = %q, want futurematrix", got)
 		}
-		if got := registry.ResolveVendor("huarong"); got != "huawei" {
-			t.Fatalf("ResolveVendor(huarong) = %q, want huawei", got)
+		if got := registry.ResolveVendor("huarong"); got != "futurematrix" {
+			t.Fatalf("ResolveVendor(huarong) = %q, want futurematrix", got)
 		}
-		if got := registry.ResolveVendorByContext("", ".1.3.6.1.4.1.56813.2.23.811", ""); got != "huawei" {
-			t.Fatalf("ResolveVendorByContext(56813) = %q, want huawei", got)
+		if got := registry.ResolveVendor("future-matrix"); got != "futurematrix" {
+			t.Fatalf("ResolveVendor(future-matrix) = %q, want futurematrix", got)
 		}
-		if got := registry.ResolveVendorByContext("", "", "FutureMatrix S5736-S24T4XC Software V200R025C00"); got != "huawei" {
-			t.Fatalf("ResolveVendorByContext(sysDescr FutureMatrix) = %q, want huawei", got)
+		if got := registry.ResolveMIBFamily("futurematrix"); got != "huawei" {
+			t.Fatalf("ResolveMIBFamily(futurematrix) = %q, want huawei", got)
+		}
+		if got := registry.ResolveMIBFamily("huawei"); got != "huawei" {
+			t.Fatalf("ResolveMIBFamily(huawei) = %q, want huawei", got)
+		}
+		if got := registry.ResolveMIBFamily("h3c"); got != "h3c" {
+			t.Fatalf("ResolveMIBFamily(h3c) = %q, want h3c", got)
+		}
+		if !snmpmib.IsHuaweiFamilyVendor("huawei") ||
+			!snmpmib.IsHuaweiFamilyVendor("futurematrix") ||
+			!snmpmib.IsHuaweiFamilyVendor("future-matrix") ||
+			!snmpmib.IsHuaweiFamilyVendor("huarong") ||
+			!snmpmib.IsHuaweiFamilyVendor("cloudengine") ||
+			!snmpmib.IsHuaweiFamilyVendor("quidway") ||
+			!snmpmib.IsHuaweiFamilyVendor("huawei_vrp") ||
+			snmpmib.IsHuaweiFamilyVendor("h3c") {
+			t.Fatal("IsHuaweiFamilyVendor returned unexpected result")
+		}
+		if got := registry.ResolveVendorByContext("", ".1.3.6.1.4.1.56813.2.23.811", ""); got != "futurematrix" {
+			t.Fatalf("ResolveVendorByContext(56813) = %q, want futurematrix", got)
+		}
+		if got := registry.ResolveVendorByContext("", "", "FutureMatrix S5736-S24T4XC Software V200R025C00"); got != "futurematrix" {
+			t.Fatalf("ResolveVendorByContext(sysDescr FutureMatrix) = %q, want futurematrix", got)
+		}
+		// 双向同族纠偏与跨族保护
+		if got := registry.ResolveVendorByContext("huawei", ".1.3.6.1.4.1.56813.2.23.811", ""); got != "futurematrix" {
+			t.Fatalf("ResolveVendorByContext(huawei, 56813) = %q, want futurematrix", got)
+		}
+		if got := registry.ResolveVendorByContext("futurematrix", ".1.3.6.1.4.1.2011.2.23.169", ""); got != "huawei" {
+			t.Fatalf("ResolveVendorByContext(futurematrix, 2011) = %q, want huawei", got)
+		}
+		if got := registry.ResolveVendorByContext("h3c", ".1.3.6.1.4.1.56813.2.23.811", ""); got != "h3c" {
+			t.Fatalf("ResolveVendorByContext(h3c, 56813) = %q, want h3c (cross-family must not override)", got)
+		}
+		if got := registry.ResolveVendorByContext("futurematrix", "", "VRP (R) software, Version 5.170"); got != "futurematrix" {
+			t.Fatalf("ResolveVendorByContext(futurematrix, VRP) = %q, want futurematrix", got)
+		}
+		if got := registry.ResolveVendorByContext("huawei", "", "FutureMatrix S5736-S24T4XC Software V200R025C00"); got != "futurematrix" {
+			t.Fatalf("ResolveVendorByContext(huawei, sysDescr FutureMatrix) = %q, want futurematrix", got)
+		}
+		if got := registry.ResolveVendorByContext("", "", "VRP (R) software, Version 5.170"); got != "huawei" {
+			t.Fatalf("ResolveVendorByContext(empty, VRP) = %q, want huawei", got)
 		}
 
 		canonical, active := registry.ResolveEnterprisePrefix("other", ".1.3.6.1.4.1.56813.2.23.811", "")
@@ -149,7 +190,55 @@ func TestRegistry_FutureMatrixEnterpriseMappingAndCatalog(t *testing.T) {
 		if lldpOID != "1.3.6.1.4.1.56813.5.25.134.1.1.1.0" {
 			t.Fatalf("VendorLLDPEnableOIDForDevice = %q", lldpOID)
 		}
+		if got := registry.VendorLLDPEnableOIDForDevice("futurematrix", "", ""); got != "1.3.6.1.4.1.56813.5.25.134.1.1.1.0" {
+			t.Fatalf("VendorLLDPEnableOIDForDevice(futurematrix) = %q", got)
+		}
+		if got := registry.VendorLLDPEnableOIDForDevice("huawei", "", ""); got != "1.3.6.1.4.1.2011.5.25.134.1.1.1.0" {
+			t.Fatalf("VendorLLDPEnableOIDForDevice(huawei) = %q", got)
+		}
 	})
+}
+
+func TestRegistryValidate_MIBFamilyValidation(t *testing.T) {
+	base := func(vendors map[string]snmpmib.Vendor) snmpmib.Registry {
+		return snmpmib.Registry{
+			SchemaVersion: 1,
+			Vendors:       vendors,
+			Common: snmpmib.CommonSection{
+				Probe:  snmpmib.ProbeSection{SysDescr: snmpmib.OIDDefinition{OID: "1.3.6.1.2.1.1.1.0", Method: "get"}},
+				System: snmpmib.SystemSection{SysUptime: snmpmib.OIDDefinition{OID: "1.3.6.1.2.1.1.3.0", Method: "get"}},
+				Interfaces: snmpmib.InterfacesSection{
+					IfDescr:       snmpmib.OIDDefinition{OID: "1.3.6.1.2.1.2.2.1.2", Method: "bulkwalk"},
+					IfHCInOctets:  snmpmib.OIDDefinition{OID: "1.3.6.1.2.1.31.1.1.1.6", Method: "bulkwalk"},
+					IfHCOutOctets: snmpmib.OIDDefinition{OID: "1.3.6.1.2.1.31.1.1.1.10", Method: "bulkwalk"},
+				},
+			},
+			Metrics: snmpmib.MetricsSection{
+				CPUUsage:    []snmpmib.MetricCandidate{{ID: "c", Vendors: []string{"*"}, Method: "get", OIDs: []string{"1.1"}, Strategy: "get_percent"}},
+				MemoryUsage: []snmpmib.MetricCandidate{{ID: "m", Vendors: []string{"*"}, Method: "get", OIDs: []string{"1.2"}, Strategy: "get_total_avail_kb"}},
+				Temperature: []snmpmib.MetricCandidate{{ID: "t", Vendors: []string{"*"}, Method: "bulkwalk", OIDs: []string{"1.3"}, Strategy: "walk_max_celsius"}},
+			},
+			Trap: snmpmib.TrapSection{
+				Core: snmpmib.TrapCoreSection{
+					TrapOID: "1.1", SysUptime: "1.2", Community: "1.3", Enterprise: "1.4", AgentAddress: "1.5",
+				},
+			},
+		}
+	}
+
+	selfRef := base(map[string]snmpmib.Vendor{
+		"huawei": {DisplayName: "Huawei", MIBFamily: "huawei"},
+	})
+	if err := selfRef.Validate(); err == nil {
+		t.Fatal("Validate() should reject self-referencing mib_family")
+	}
+
+	unknownTarget := base(map[string]snmpmib.Vendor{
+		"futurematrix": {DisplayName: "FutureMatrix", MIBFamily: "nonexistent"},
+	})
+	if err := unknownTarget.Validate(); err == nil {
+		t.Fatal("Validate() should reject unknown mib_family target")
+	}
 }
 
 func TestModelCatalogAndKnowledge_FutureMatrixSupport(t *testing.T) {

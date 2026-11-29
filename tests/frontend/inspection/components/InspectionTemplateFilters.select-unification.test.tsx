@@ -100,9 +100,15 @@ describe('巡检模板筛选下拉统一化', () => {
     await user.click(screen.getByRole('combobox', { name: '厂商筛选' }))
     expect(screen.getByRole('option', { name: '厂商' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Huawei' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'FutureMatrix' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'H3C' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('option', { name: 'Huawei' }))
     expect(onChange).toHaveBeenCalledWith('Huawei')
+
+    await user.click(screen.getByRole('combobox', { name: '厂商筛选' }))
+    await user.click(screen.getByRole('option', { name: 'FutureMatrix' }))
+    expect(onChange).toHaveBeenCalledWith('FutureMatrix')
   })
 
   it('DeviceTypeFilter 应使用统一 Select 实现，并在切换时透传设备类型值', async () => {

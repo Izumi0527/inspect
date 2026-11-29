@@ -60,12 +60,14 @@ func TestFutureMatrix_SpacedPercentAndNewModuleFacilities(t *testing.T) {
 			{"2026-11-22 10:00:00+08:00 FutureMatrix %% 01 WEBM/5/LOGIN(l):Web login.", "info", "ssh"},
 		}
 		for _, tc := range cases {
-			entry := logs.ParseLogLineForTest(tc.line, 1, "huawei", receivedAt)
-			if entry == nil {
-				t.Fatalf("ParseLogLineForTest(%q) = nil", tc.line)
-			}
-			if entry.Level != tc.wantLevel || entry.Facility != tc.wantFacility {
-				t.Fatalf("line=%q got level=%q facility=%q, want %q/%q", tc.line, entry.Level, entry.Facility, tc.wantLevel, tc.wantFacility)
+			for _, vendor := range []string{"huawei", "futurematrix", "future-matrix", "huarong"} {
+				entry := logs.ParseLogLineForTest(tc.line, 1, vendor, receivedAt)
+				if entry == nil {
+					t.Fatalf("ParseLogLineForTest(%q, %q) = nil", vendor, tc.line)
+				}
+				if entry.Level != tc.wantLevel || entry.Facility != tc.wantFacility {
+					t.Fatalf("vendor=%q line=%q got level=%q facility=%q, want %q/%q", vendor, tc.line, entry.Level, entry.Facility, tc.wantLevel, tc.wantFacility)
+				}
 			}
 		}
 	})
