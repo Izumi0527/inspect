@@ -24,6 +24,7 @@ type InspectionHandler struct {
 	SNMPCollector SNMPMetricsCollector
 	// HostKeys 是 SSH 主机密钥指纹存储（TOFU），供 SSH 类型检查项做主机校验。
 	HostKeys        *sshutil.SSHHostKeyStore
+	CLIShellRunner  devices.CLIShellRunner // 可选：nil 时默认调用 cliconn.RunShellCommands
 	WS              *ws.Manager
 	Logger          *zap.Logger
 	ReportOutputDir string

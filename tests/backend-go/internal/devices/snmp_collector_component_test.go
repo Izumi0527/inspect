@@ -999,3 +999,112 @@ func TestCollectComponents_HuaweiLegacyDevMPowerFallbackAndFutureMatrixIsolation
 		}
 	})
 }
+
+func TestEnrichComponents_ReclassifiesNamedOtherClassPowerAndDropsUnnamedOther(t *testing.T) {
+	reg, err := snmpmib.DefaultRegistry()
+	if err != nil {
+		t.Fatalf("DefaultRegistry() error = %v", err)
+	}
+	classOID := reg.Common.System.EntPhysicalClass.OID
+	nameOID := reg.Common.System.EntPhysicalName.OID
+	descrOID := reg.Common.System.EntPhysicalDescr.OID
+
+	client := &fakeCollectorSNMPClient{
+		bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+			classOID: {
+				walkPDU(classOID, 67108867, 3, gosnmp.Integer), // chassis -> board
+				walkPDU(classOID, 67190797, 1, gosnmp.Integer), // other + POWER 命名 -> power（绝不留为 board）
+				walkPDU(classOID, 67190798, 2, gosnmp.Integer), // unknown + FAN 命名 -> fan
+				walkPDU(classOID, 67190799, 1, gosnmp.Integer), // other + 无关命名 -> drop
+				walkPDU(classOID, 67190800, 1, gosnmp.Integer), // other + 空命名 -> drop
+			},
+			nameOID: {
+				walkPDU(nameOID, 67108867, []byte("S5720S-52P-LI-AC"), gosnmp.OctetString),
+				walkPDU(nameOID, 67190797, []byte("POWER 0/PWR1"), gosnmp.OctetString),
+				walkPDU(nameOID, 67190798, []byte("FAN 0/FAN1"), gosnmp.OctetString),
+				walkPDU(nameOID, 67190799, []byte("USB Port 0"), gosnmp.OctetString),
+			},
+			descrOID: {
+				walkPDU(descrOID, 67190797, []byte("AC Power Supply"), gosnmp.OctetString),
+			},
+		},
+	}
+
+	i64 := func(v int64) *int64 { return &v }
+	items := []devices.ComponentStatusMetrics{
+		{Index: "67108867", Kind: "board", State: i64(3)},
+		{Index: "67190797", Kind: "board", State: i64(3)},
+		{Index: "67190798", Kind: "board", State: i64(3)},
+		{Index: "67190799", Kind: "board", State: i64(3)},
+		{Index: "67190800", Kind: "board", State: i64(3)},
+	}
+
+	got := enrichComponents(items, "huawei", newEntityCatalog(client, reg))
+	if len(got) != 3 {
+		t.Fatalf("len(got) = %d, want 3 (chassis + power + fan): %+v", len(got), got)
+	}
+
+	byIdx := make(map[string]devices.ComponentStatusMetrics, len(got))
+	for _, c := range got {
+		byIdx[c.Index] = c
+	}
+	if p, ok := byIdx["67190797"]; !ok || p.Kind != "power" || p.StatusLevel != "normal" || p.StatusLabel != "正常供电" {
+		t.Fatalf("named other(1) power = %+v, ok=%v", p, ok)
+	}
+	if f, ok := byIdx["67190798"]; !ok || f.Kind != "fan" || f.StatusLevel != "normal" {
+		t.Fatalf("named unknown(2) fan = %+v, ok=%v", f, ok)
+	}
+	if _, leaked := byIdx["67190799"]; leaked {
+		t.Fatalf("unrelated other(1) should be dropped: %+v", byIdx["67190799"])
+	}
+	if _, leaked := byIdx["67190800"]; leaked {
+		t.Fatalf("unnamed other(1) should be dropped: %+v", byIdx["67190800"])
+	}
+
+	t.Run("other(1)/module(9) 实体名为 S5720S-52P-PWR-LI-AC 或 PWR LED 时不得误归位为 power", func(t *testing.T) {
+		trapClient := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				classOID: {
+					walkPDU(classOID, 67108867, 9, gosnmp.Integer), // module: 型号含 PWR
+					walkPDU(classOID, 67190801, 1, gosnmp.Integer), // other: 型号含 PWR
+					walkPDU(classOID, 67190802, 1, gosnmp.Integer), // other: PWR LED
+					walkPDU(classOID, 67190803, 9, gosnmp.Integer), // module: PWR LED
+				},
+				nameOID: {
+					walkPDU(nameOID, 67108867, []byte("S5720S-52P-PWR-LI-AC"), gosnmp.OctetString),
+					walkPDU(nameOID, 67190801, []byte("S5720S-52P-PWR-LI-AC"), gosnmp.OctetString),
+					walkPDU(nameOID, 67190802, []byte("PWR LED"), gosnmp.OctetString),
+					walkPDU(nameOID, 67190803, []byte("PWR LED"), gosnmp.OctetString),
+				},
+			},
+		}
+		trapItems := []devices.ComponentStatusMetrics{
+			{Index: "67108867", Kind: "board", State: i64(3)},
+			{Index: "67190801", Kind: "board", State: i64(3)},
+			{Index: "67190802", Kind: "board", State: i64(3)},
+			{Index: "67190803", Kind: "board", State: i64(3)},
+		}
+		trapGot := enrichComponents(trapItems, "huawei", newEntityCatalog(trapClient, reg))
+		for _, c := range trapGot {
+			if c.Kind == "power" {
+				t.Fatalf("型号含 PWR 或 PWR LED 不得误归位为 power: %+v", c)
+			}
+		}
+		trapByIdx := make(map[string]devices.ComponentStatusMetrics, len(trapGot))
+		for _, c := range trapGot {
+			trapByIdx[c.Index] = c
+		}
+		if b, ok := trapByIdx["67108867"]; !ok || b.Kind != "board" {
+			t.Fatalf("module(9) S5720S-52P-PWR-LI-AC 应保留为 board, got=%+v ok=%v", b, ok)
+		}
+		if b, ok := trapByIdx["67190803"]; !ok || b.Kind != "board" {
+			t.Fatalf("module(9) PWR LED 应保留为 board, got=%+v ok=%v", b, ok)
+		}
+		if _, leaked := trapByIdx["67190801"]; leaked {
+			t.Fatalf("other(1) S5720S-52P-PWR-LI-AC 应被过滤: %+v", trapByIdx["67190801"])
+		}
+		if _, leaked := trapByIdx["67190802"]; leaked {
+			t.Fatalf("other(1) PWR LED 应被过滤: %+v", trapByIdx["67190802"])
+		}
+	})
+}

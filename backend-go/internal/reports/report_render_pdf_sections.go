@@ -257,17 +257,25 @@ func writeInspectionDeviceProfileAndChecks(pdf *gofpdf.Fpdf, device InspectionDe
 	}
 }
 
+func componentStatusPDFSummaryTitle(checkItemName string, detail *ComponentStatusReport) string {
+	label := firstNonEmptyString(detail.Label, "部件")
+	if detail.Warning > 0 {
+		return fmt.Sprintf("%s - 逐%s明细（共 %d 个，正常 %d，告警 %d，异常 %d，状态码未知 %d）",
+			checkItemName, label, detail.Total, detail.Normal, detail.Warning, detail.Abnormal, detail.Unknown)
+	}
+	return fmt.Sprintf("%s - 逐%s明细（共 %d 个，正常 %d，异常 %d，状态码未知 %d）",
+		checkItemName, label, detail.Total, detail.Normal, detail.Abnormal, detail.Unknown)
+}
+
 // writeComponentStatusPDFTable 为「风扇 / 电源 / 单板状态」输出逐部件明细表。
 func writeComponentStatusPDFTable(pdf *gofpdf.Fpdf, result InspectionCheckResult) {
 	detail := result.ComponentStatus
 	if detail == nil || len(detail.Components) == 0 {
 		return
 	}
-	label := firstNonEmptyString(detail.Label, "部件")
 	pdf.Ln(4)
 	ensurePDFSpace(pdf, 40)
-	writePDFSubSectionTitle(pdf, fmt.Sprintf("%s - 逐%s明细（共 %d 个，正常 %d，异常 %d，状态码未知 %d）",
-		result.CheckItemName, label, detail.Total, detail.Normal, detail.Abnormal, detail.Unknown))
+	writePDFSubSectionTitle(pdf, componentStatusPDFSummaryTitle(result.CheckItemName, detail))
 
 	rows := make([][]string, 0, len(detail.Components))
 	for _, component := range detail.Components {

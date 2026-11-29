@@ -64,6 +64,9 @@ func bodyCellTextIndent(accents [][3]int, rowIndex, colIndex int) float64
 //go:linkname summarizeInterfaceSkippedForPDF github.com/your-org/inspect-system/backend-go/internal/reports.summarizeInterfaceSkippedForPDF
 func summarizeInterfaceSkippedForPDF(hasEvaluatedTable bool, skipped []reports.InterfaceUtilizationSkippedReport) ([]reports.InterfaceUtilizationSkippedReport, string)
 
+//go:linkname componentStatusPDFSummaryTitle github.com/your-org/inspect-system/backend-go/internal/reports.componentStatusPDFSummaryTitle
+func componentStatusPDFSummaryTitle(checkItemName string, detail *reports.ComponentStatusReport) string
+
 func rawJSON(s string) *string { return &s }
 
 // ---------------------------------------------------------------------------
@@ -1073,6 +1076,68 @@ func TestInspectionPDF_OmitsDownAndNoDataInterfaceRows(t *testing.T) {
 	}
 
 	size := renderInspectionPDFSize(t, data, "omitted-skipped.pdf")
+	if size < 5*1024 {
+		t.Fatalf("PDF size = %d bytes, expected valid PDF", size)
+	}
+}
+
+func TestComponentStatus_WarningRendersAlertInPDFDetailHeader(t *testing.T) {
+	warningPayload := `{
+		"kind": "component_status",
+		"component_kind": "power",
+		"label": "电源",
+		"total": 2,
+		"normal": 1,
+		"warning": 1,
+		"abnormal": 0,
+		"unknown": 0,
+		"normal_states": [1],
+		"abnormal_states": [2],
+		"components": [
+			{"index": "1", "name": "PWR1", "kind": "power", "verdict": "pass", "state": 1, "status_label": "正常供电"},
+			{"index": "2", "name": "PWR2", "kind": "power", "verdict": "warning", "state": 3, "status_label": "休眠/备用"}
+		]
+	}`
+
+	detail := parseComponentStatusDetails(rawJSON(warningPayload))
+	if detail == nil {
+		t.Fatal("parseComponentStatusDetails 返回 nil")
+	}
+	if detail.Warning != 1 {
+		t.Fatalf("detail.Warning = %d, want 1", detail.Warning)
+	}
+
+	title := componentStatusPDFSummaryTitle("电源状态", detail)
+	if !strings.Contains(title, "告警 1") {
+		t.Fatalf("PDF 明细表头应包含「告警 1」，实际 %q", title)
+	}
+
+	noWarn := *detail
+	noWarn.Warning = 0
+	if plainTitle := componentStatusPDFSummaryTitle("电源状态", &noWarn); strings.Contains(plainTitle, "告警") {
+		t.Fatalf("Warning=0 时表头不应包含「告警」，实际 %q", plainTitle)
+	}
+
+	data := reports.InspectionReportData{
+		InspectionName: "电源冗余降级测试",
+		InspectionID:   "INSP-PWR-WARN",
+		Devices: []reports.InspectionDeviceData{
+			{
+				DeviceName: "汇聚交换机-01",
+				IPAddress:  "10.0.0.2",
+				DeviceType: "switch",
+				CheckResults: []reports.InspectionCheckResult{
+					{
+						CheckItemName:   "电源状态",
+						CheckItemType:   "snmp",
+						Status:          "warning",
+						ComponentStatus: detail,
+					},
+				},
+			},
+		},
+	}
+	size := renderInspectionPDFSize(t, data, "power-warning-details.pdf")
 	if size < 5*1024 {
 		t.Fatalf("PDF size = %d bytes, expected valid PDF", size)
 	}

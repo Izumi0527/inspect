@@ -2631,6 +2631,17 @@ func parsePositiveEntityIndex(rawIndex string) (int, bool) {
 	return idx, err == nil && idx > 0
 }
 
+func extractComponentEntityText(comp ComponentStatusMetrics, idx int, isNumIdx bool, catalog *entityCatalog) (name, descr string) {
+	name = strings.TrimSpace(comp.Name)
+	if isNumIdx && catalog != nil {
+		if name == "" {
+			name = catalog.lookupName(idx)
+		}
+		descr = catalog.lookupDescr(idx)
+	}
+	return name, descr
+}
+
 func detectBoardSubcomponentKind(
 	comp ComponentStatusMetrics,
 	catalog *entityCatalog,
@@ -2646,20 +2657,21 @@ func detectBoardSubcomponentKind(
 				return "fan", false
 			case entPhysicalClassChassis, entPhysicalClassBackplane, entPhysicalClassStack:
 				return "", true
+			case entPhysicalClassOther, entPhysicalClassUnknown:
+				// 部分盒式/老款交换机把电源或风扇实体标成 other(1)/unknown(2)；
+				// 仅在命中明确 power/fan 命名时归位，绝不保留为 board，其余继续过滤。
+				name, descr := extractComponentEntityText(comp, idx, isNumIdx, catalog)
+				if subKind := inferBoardSubcomponentKind(name, descr); subKind == "power" || subKind == "fan" {
+					return subKind, false
+				}
+				return "", false
 			}
 		}
 	}
 	if !shouldKeepBoardComponent(comp, classByIndex) {
 		return "", false
 	}
-	name := strings.TrimSpace(comp.Name)
-	var descr string
-	if isNumIdx && catalog != nil {
-		if name == "" {
-			name = catalog.lookupName(idx)
-		}
-		descr = catalog.lookupDescr(idx)
-	}
+	name, descr := extractComponentEntityText(comp, idx, isNumIdx, catalog)
 	return inferBoardSubcomponentKind(name, descr), true
 }
 
@@ -2930,8 +2942,31 @@ func splitUpperAlnumTokens(value string) []string {
 	})
 }
 
+func isSwitchModelToken(tok string) bool {
+	if len(tok) < 4 {
+		return false
+	}
+	prefixLen := 0
+	switch {
+	case tok[0] == 'S' && tok[1] >= '0' && tok[1] <= '9':
+		prefixLen = 1
+	case (strings.HasPrefix(tok, "CE") || strings.HasPrefix(tok, "FM")) && len(tok) >= 5 && tok[2] >= '0' && tok[2] <= '9':
+		prefixLen = 2
+	default:
+		return false
+	}
+	digits := 0
+	for i := prefixLen; i < len(tok) && tok[i] >= '0' && tok[i] <= '9'; i++ {
+		digits++
+	}
+	return digits >= 3 && digits <= 5
+}
+
 func hasBoardSubcomponentExclusion(value string) bool {
 	for _, tok := range splitUpperAlnumTokens(value) {
+		if isSwitchModelToken(tok) {
+			return true
+		}
 		switch {
 		case tok == "POE",
 			tok == "OPTICAL",
@@ -2945,7 +2980,21 @@ func hasBoardSubcomponentExclusion(value string) bool {
 			tok == "ETHERNET",
 			tok == "PORT",
 			tok == "PORTS",
-			tok == "INTERFACE":
+			tok == "INTERFACE",
+			tok == "LED",
+			tok == "LEDS",
+			tok == "SENSOR",
+			tok == "SENSORS",
+			tok == "TEMP",
+			tok == "TEMPERATURE",
+			tok == "THERMAL",
+			tok == "CHASSIS",
+			tok == "MPU",
+			tok == "LPU",
+			tok == "SFU",
+			tok == "BACKPLANE",
+			tok == "FANLESS",
+			tok == "POWERLESS":
 			return true
 		case strings.HasPrefix(tok, "GIGABIT"),
 			strings.HasPrefix(tok, "ETHERNET"),
@@ -2956,7 +3005,10 @@ func hasBoardSubcomponentExclusion(value string) bool {
 			strings.HasPrefix(tok, "QSFP"),
 			strings.HasPrefix(tok, "SFP"),
 			strings.HasPrefix(tok, "XFP"),
-			strings.HasPrefix(tok, "PORT"):
+			strings.HasPrefix(tok, "PORT"),
+			strings.HasPrefix(tok, "SENSOR"),
+			strings.HasPrefix(tok, "THERMAL"),
+			strings.HasPrefix(tok, "LED"):
 			return true
 		}
 	}

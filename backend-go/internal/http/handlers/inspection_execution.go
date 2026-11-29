@@ -706,7 +706,7 @@ func (h InspectionHandler) executeCheckItems(
 			case "icmp", "ping":
 				h.executeICMPCheck(&result, probeResult)
 			case "snmp":
-				h.executeSNMPCheck(&result, probeResult, snmpMetrics, item)
+				h.executeSNMPCheckWithDevice(execCtx, &result, device, probeResult, snmpMetrics, item)
 			case "ssh":
 				h.executeSSHCheck(execCtx, &result, device, item)
 			case "http", "https":
@@ -805,8 +805,20 @@ func (h InspectionHandler) executeICMPCheck(result *inspection.Result, probeResu
 	}
 }
 
-// executeSNMPCheck 执行 SNMP 检查
+// executeSNMPCheck 执行 SNMP 检查（保留签名以兼容现有白盒单测）。
 func (h InspectionHandler) executeSNMPCheck(result *inspection.Result, probeResult *devices.ProbeResult, snmpMetrics *devices.SNMPMetrics, checkItem map[string]interface{}) {
+	h.executeSNMPCheckWithDevice(context.Background(), result, nil, probeResult, snmpMetrics, checkItem)
+}
+
+// executeSNMPCheckWithDevice 执行 SNMP 检查并在电源 MIB 缺失时支持按设备凭据回退 CLI 采集。
+func (h InspectionHandler) executeSNMPCheckWithDevice(
+	ctx context.Context,
+	result *inspection.Result,
+	device *devices.Device,
+	probeResult *devices.ProbeResult,
+	snmpMetrics *devices.SNMPMetrics,
+	checkItem map[string]interface{},
+) {
 	// 顶层探测失败时尚未进入 metric 分支，参考标准先落"SNMP 响应正常"
 	//（此时判定依据正是 SNMP 必须可达）；进入具体 metric 分支后由各
 	// checkXxxMetric 覆盖为该指标的合理范围。
@@ -857,7 +869,7 @@ func (h InspectionHandler) executeSNMPCheck(result *inspection.Result, probeResu
 	case "fan_status":
 		h.checkComponentStatusMetric(result, snmpMetrics, config, "fan", "风扇")
 	case "power_status":
-		h.checkComponentStatusMetric(result, snmpMetrics, config, "power", "电源")
+		h.checkPowerStatusMetric(ctx, result, device, snmpMetrics, config)
 	case "board_status":
 		h.checkComponentStatusMetric(result, snmpMetrics, config, "board", "单板")
 	case "stack_status":
@@ -1645,6 +1657,233 @@ func (h InspectionHandler) checkComponentStatusMetric(
 			unknown, strings.Join(unknownCodes, "、"))
 	}
 	result.Message = stringPtr(message)
+}
+
+// checkPowerStatusMetric 先检查 SNMP 是否已采到已知状态的电源组件；
+// 缺失或全 unknown 时按设备 CLI 凭据自动回退至只读 CLI（display power / display device）；
+// 对明确为内置固定电源的华为系机型在无电源数据时标记为 not_applicable 并给出可操作指引。
+func (h InspectionHandler) checkPowerStatusMetric(
+	ctx context.Context,
+	result *inspection.Result,
+	device *devices.Device,
+	snmpMetrics *devices.SNMPMetrics,
+	config map[string]interface{},
+) {
+	if hasKnownPowerComponents(snmpMetrics, config) {
+		h.checkComponentStatusMetric(result, snmpMetrics, config, "power", "电源")
+		return
+	}
+
+	effectiveVendor := resolveEffectiveDeviceVendor(device, snmpMetrics)
+	effectiveModel := resolveEffectiveDeviceModel(device, snmpMetrics)
+
+	var (
+		cliConfigured bool
+		cliErr        error
+	)
+	if device != nil {
+		if _, ok := devices.BuildDeviceCLITarget(device); ok {
+			cliConfigured = true
+			cliPowers, cliSource, err := devices.CollectPowerComponentsViaCLI(
+				ctx, device, effectiveVendor, h.HostKeys, h.CLIShellRunner, 10*time.Second,
+			)
+			cliErr = err
+			if len(cliPowers) > 0 && (!hasPowerComponents(snmpMetrics) || hasKnownPowerInSlice(cliPowers, config)) {
+				mergedMetrics := replacePowerComponentsCopy(snmpMetrics, cliPowers)
+				h.checkComponentStatusMetric(result, mergedMetrics, config, "power", "电源")
+				if result.Message != nil && cliSource != "" {
+					msg := *result.Message + fmt.Sprintf("（通过 CLI %s 回退采集）", cliSource)
+					result.Message = &msg
+				}
+				if cliSource != "" {
+					result.Details = addDetailsField(result.Details, "collection_source", "cli:"+cliSource)
+				}
+				return
+			}
+		}
+	}
+
+	h.checkComponentStatusMetric(result, snmpMetrics, config, "power", "电源")
+	if !hasPowerComponents(snmpMetrics) && devices.IsHuaweiBuiltinFixedPowerModel(effectiveVendor, effectiveModel) {
+		result.Status = "not_applicable"
+		result.ActualValue = stringPtr("内置固定电源（无独立电源 SNMP MIB）")
+		switch {
+		case !cliConfigured:
+			result.Message = stringPtr(fmt.Sprintf(
+				"机型 %s 采用内置固定电源，华为 hwPwrStatusTable MIB 官方不支持采集内置电源状态；如需采集电源状态，请为设备配置 SSH/Telnet 凭据以自动回退 CLI（display power / display device）",
+				effectiveModel,
+			))
+		case cliErr != nil:
+			result.Message = stringPtr(fmt.Sprintf(
+				"机型 %s 采用内置固定电源，华为 hwPwrStatusTable MIB 官方不支持采集内置电源状态；已尝试 CLI 回退采集失败：%s",
+				effectiveModel, sanitizeCLIError(cliErr, device),
+			))
+		default:
+			result.Message = stringPtr(fmt.Sprintf(
+				"机型 %s 采用内置固定电源，华为 hwPwrStatusTable MIB 官方不支持采集内置电源状态；已尝试 CLI 回退采集但未解析到电源状态",
+				effectiveModel,
+			))
+		}
+		return
+	}
+
+	if cliConfigured && cliErr != nil && result.Message != nil {
+		msg := *result.Message + fmt.Sprintf("；CLI 回退失败：%s", sanitizeCLIError(cliErr, device))
+		result.Message = &msg
+	}
+}
+
+func hasPowerComponents(metrics *devices.SNMPMetrics) bool {
+	if metrics == nil {
+		return false
+	}
+	for _, comp := range metrics.Components {
+		if strings.ToLower(strings.TrimSpace(comp.Kind)) == "power" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasKnownPowerComponents(metrics *devices.SNMPMetrics, config map[string]interface{}) bool {
+	if metrics == nil {
+		return false
+	}
+	return hasKnownPowerInSlice(metrics.Components, config)
+}
+
+func hasKnownPowerInSlice(items []devices.ComponentStatusMetrics, config map[string]interface{}) bool {
+	useStatusLevel := !hasCustomComponentStateConfig(config)
+	normalStates := componentStateCodes(config, "normal_states", defaultComponentNormalStates)
+	abnormalStates := componentStateCodes(config, "abnormal_states", defaultComponentAbnormalStates)
+
+	for _, comp := range items {
+		if strings.ToLower(strings.TrimSpace(comp.Kind)) != "power" {
+			continue
+		}
+		if useStatusLevel && strings.TrimSpace(comp.StatusLevel) != "" {
+			if strings.ToLower(strings.TrimSpace(comp.StatusLevel)) != "unknown" {
+				return true
+			}
+			continue
+		}
+		if comp.State == nil {
+			continue
+		}
+		state := float64(*comp.State)
+		if containsFloat(normalStates, state) || containsFloat(abnormalStates, state) {
+			return true
+		}
+	}
+	return false
+}
+
+func replacePowerComponentsCopy(base *devices.SNMPMetrics, cliPowers []devices.ComponentStatusMetrics) *devices.SNMPMetrics {
+	merged := &devices.SNMPMetrics{}
+	if base != nil {
+		*merged = *base
+	}
+	components := make([]devices.ComponentStatusMetrics, 0, len(merged.Components)+len(cliPowers))
+	for _, comp := range merged.Components {
+		if strings.ToLower(strings.TrimSpace(comp.Kind)) == "power" {
+			continue
+		}
+		components = append(components, comp)
+	}
+	components = append(components, cliPowers...)
+	merged.Components = components
+	return merged
+}
+
+func resolveEffectiveDeviceVendor(device *devices.Device, metrics *devices.SNMPMetrics) string {
+	if metrics != nil && metrics.Diagnostics != nil {
+		if v := strings.TrimSpace(metrics.Diagnostics.EffectiveVendor); v != "" {
+			return v
+		}
+	}
+	if device != nil {
+		return strings.TrimSpace(device.Vendor)
+	}
+	return ""
+}
+
+func resolveEffectiveDeviceModel(device *devices.Device, metrics *devices.SNMPMetrics) string {
+	if metrics != nil && metrics.Model != nil {
+		if m := strings.TrimSpace(*metrics.Model); m != "" {
+			return m
+		}
+	}
+	if device != nil && device.Model != nil {
+		return strings.TrimSpace(*device.Model)
+	}
+	return ""
+}
+
+func addDetailsField(raw datatypes.JSON, key string, value interface{}) datatypes.JSON {
+	payload := make(map[string]interface{})
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			payload = make(map[string]interface{})
+		}
+	}
+	payload[key] = value
+	return encodeDetailsPayload(payload)
+}
+
+func sanitizeCLIError(err error, device *devices.Device) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.NewReplacer("\r", " ", "\n", " ").Replace(err.Error())
+	if device != nil {
+		secretsToMask := collectDeviceSecrets(device)
+		for _, sec := range secretsToMask {
+			msg = strings.ReplaceAll(msg, sec, "***")
+		}
+	}
+	msg = strings.TrimSpace(msg)
+	runes := []rune(msg)
+	const maxLen = 120
+	if len(runes) > maxLen {
+		return string(runes[:maxLen-3]) + "..."
+	}
+	return msg
+}
+
+func collectDeviceSecrets(device *devices.Device) []string {
+	candidates := make([]string, 0, 8)
+	add := func(s string) {
+		if len(s) >= 3 {
+			candidates = append(candidates, s)
+		}
+	}
+	if device.SshPassword != nil {
+		add(*device.SshPassword)
+	}
+	if device.TelnetPassword != nil {
+		add(*device.TelnetPassword)
+	}
+	if device.EnablePassword != nil {
+		add(*device.EnablePassword)
+	}
+	if device.SnmpCommunity != nil {
+		add(*device.SnmpCommunity)
+	}
+	privKey, passphrase := device.SSHKeyCredentials()
+	add(passphrase)
+	if privKey != "" {
+		add(privKey)
+		for _, line := range strings.Split(privKey, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if len(trimmed) >= 6 {
+				candidates = append(candidates, trimmed)
+			}
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		return len(candidates[i]) > len(candidates[j])
+	})
+	return candidates
 }
 
 // ---------------------------------------------------------------------------

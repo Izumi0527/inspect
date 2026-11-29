@@ -505,6 +505,7 @@ type ComponentStatusReport struct {
 	Label         string `json:"label"`
 	Total         int    `json:"total"`
 	Normal        int    `json:"normal"`
+	Warning       int    `json:"warning"`
 	Abnormal      int    `json:"abnormal"`
 	Unknown       int    `json:"unknown"`
 	// NormalStates / AbnormalStates 回显本次生效的判定依据。状态码语义因厂商

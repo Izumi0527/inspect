@@ -3,9 +3,14 @@
 package cliconn
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,13 +84,15 @@ func dialSSHClient(ctx context.Context, target Target, hostKeys *sshutil.SSHHost
 		HostKeyCallback: sshutil.HostKeyCallbackFor(hostKeys, target.DeviceID, nil),
 		Timeout:         timeout,
 	}
-	address := fmt.Sprintf("%s:%d", target.Host, target.Port)
+	address := net.JoinHostPort(target.Host, strconv.Itoa(target.Port))
 
 	dialer := net.Dialer{Timeout: timeout}
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("TCP 连接失败: %v", err)
 	}
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
 
 	clientConn, chans, reqs, err := ssh.NewClientConn(conn, address, config)
 	if err != nil {
@@ -160,8 +167,15 @@ func testTelnet(ctx context.Context, target Target, timeout time.Duration) error
 	}
 }
 
+func hasControlBreak(s string) bool {
+	return strings.ContainsAny(s, "\r\n\x00")
+}
+
 // telnetLogin 完成 telnet 登录验证（用户名/密码 → 提示符），不执行业务命令。
 func telnetLogin(conn net.Conn, target Target, timeout time.Duration) error {
+	if hasControlBreak(target.Username) || hasControlBreak(target.Password) || hasControlBreak(target.EnablePassword) {
+		return fmt.Errorf("Telnet 凭据包含非法控制字符")
+	}
 	readTimeout := min(5*time.Second, timeout)
 	buf := make([]byte, 4096)
 	deadline := time.Now().Add(timeout)
@@ -261,4 +275,558 @@ func stripIAC(data []byte) []byte {
 		}
 	}
 	return out
+}
+
+const (
+	maxShellOutputBytes   = 256 * 1024
+	shellInitialReadyWait = 250 * time.Millisecond
+	shellIdleSettleDelay  = 250 * time.Millisecond
+	shellMaxSettleWait    = 1500 * time.Millisecond
+	shellNoEchoPromptWait = 800 * time.Millisecond
+	shellQuitFlushDelay   = 150 * time.Millisecond
+)
+
+type shellStreamConfig struct {
+	lineEnding       string
+	waitInitialReady bool
+	transform        func([]byte) []byte
+	setReadDeadline  func()
+	closeOnExit      bool
+}
+
+// RunShellCommands 通过交互式 SSH（PTY+Shell，失败时按单命令 CombinedOutput 回退）
+// 或 Telnet 顺序执行只读命令列表，返回与 commands 等长的各命令输出切片。
+// 总输出受 256 KB 硬上限与 ctx/timeout 严格约束，执行完成后发送 quit 正常退出。
+func RunShellCommands(ctx context.Context, target Target, commands []string, hostKeys *sshutil.SSHHostKeyStore, timeout time.Duration) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+
+	proto := strings.ToLower(strings.TrimSpace(target.Protocol))
+	if proto != "ssh" && proto != "telnet" {
+		return nil, fmt.Errorf("不支持的 CLI 协议: %q", target.Protocol)
+	}
+	if len(commands) == 0 {
+		return []string{}, nil
+	}
+
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	switch proto {
+	case "ssh":
+		return runSSHShellCommands(runCtx, target, commands, hostKeys, timeout)
+	case "telnet":
+		return runTelnetShellCommands(runCtx, target, commands, timeout)
+	default:
+		return nil, fmt.Errorf("不支持的 CLI 协议: %q", target.Protocol)
+	}
+}
+
+func runSSHShellCommands(ctx context.Context, target Target, commands []string, hostKeys *sshutil.SSHHostKeyStore, timeout time.Duration) ([]string, error) {
+	client, err := dialSSHClient(ctx, target, hostKeys, timeout)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+
+	stopClose := context.AfterFunc(ctx, func() { _ = client.Close() })
+	defer stopClose()
+
+	session, err := client.NewSession()
+	if err != nil {
+		return nil, fmt.Errorf("SSH 会话建立失败: %v", err)
+	}
+
+	modes := ssh.TerminalModes{
+		ssh.ECHO:          0,
+		ssh.TTY_OP_ISPEED: 14400,
+		ssh.TTY_OP_OSPEED: 14400,
+	}
+	if err := session.RequestPty("vt100", 80, 200, modes); err != nil {
+		_ = session.Close()
+		return runSSHCommandsFallback(ctx, client, commands)
+	}
+
+	stdin, err := session.StdinPipe()
+	if err != nil {
+		_ = session.Close()
+		return runSSHCommandsFallback(ctx, client, commands)
+	}
+	stdout, err := session.StdoutPipe()
+	if err != nil {
+		_ = session.Close()
+		return runSSHCommandsFallback(ctx, client, commands)
+	}
+	if err := session.Shell(); err != nil {
+		_ = session.Close()
+		return runSSHCommandsFallback(ctx, client, commands)
+	}
+	defer session.Close()
+
+	return runInteractiveShell(ctx, stdin, stdout, commands, shellStreamConfig{
+		lineEnding:       "\n",
+		waitInitialReady: true,
+		closeOnExit:      true,
+	})
+}
+
+func runSSHCommandsFallback(ctx context.Context, client *ssh.Client, commands []string) ([]string, error) {
+	outputs := make([]string, len(commands))
+	var lastErr error
+	hasBusinessOutput := false
+	totalBytes := 0
+
+	for i, cmd := range commands {
+		if ctx.Err() != nil {
+			return outputs, ctx.Err()
+		}
+		trimmed := strings.TrimSpace(cmd)
+		if trimmed == "" {
+			continue
+		}
+
+		session, err := client.NewSession()
+		if err != nil {
+			if isPagerCommand(trimmed) {
+				continue
+			}
+			lastErr = fmt.Errorf("SSH 会话建立失败: %v", err)
+			continue
+		}
+
+		type cmdResult struct {
+			out []byte
+			err error
+		}
+		resCh := make(chan cmdResult, 1)
+		go func() {
+			out, cerr := session.CombinedOutput(trimmed)
+			resCh <- cmdResult{out: out, err: cerr}
+		}()
+
+		var res cmdResult
+		select {
+		case <-ctx.Done():
+			_ = session.Close()
+			<-resCh
+			return outputs, ctx.Err()
+		case res = <-resCh:
+			_ = session.Close()
+		}
+
+		if len(res.out) > 0 {
+			remaining := maxShellOutputBytes - totalBytes
+			if remaining <= 0 {
+				return outputs, fmt.Errorf("CLI 输出超过 %d 字节上限", maxShellOutputBytes)
+			}
+			if len(res.out) > remaining {
+				outputs[i] = string(res.out[:remaining])
+				return outputs, fmt.Errorf("CLI 输出超过 %d 字节上限", maxShellOutputBytes)
+			}
+			outputs[i] = string(res.out)
+			totalBytes += len(res.out)
+			if !isPagerCommand(trimmed) {
+				hasBusinessOutput = true
+			}
+		}
+
+		if res.err != nil {
+			if isPagerCommand(trimmed) {
+				continue
+			}
+			lastErr = fmt.Errorf("命令执行失败: %v", res.err)
+		}
+	}
+
+	if !hasBusinessOutput && lastErr != nil {
+		return outputs, lastErr
+	}
+	return outputs, nil
+}
+
+func runTelnetShellCommands(ctx context.Context, target Target, commands []string, timeout time.Duration) ([]string, error) {
+	address := net.JoinHostPort(target.Host, strconv.Itoa(target.Port))
+	dialer := net.Dialer{Timeout: timeout}
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, fmt.Errorf("TCP 连接失败: %v", err)
+	}
+	defer conn.Close()
+
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
+
+	loginTimeout := timeout
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl); rem > 0 && rem < loginTimeout {
+			loginTimeout = rem
+		}
+	}
+	if err := telnetLogin(conn, target, loginTimeout); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+
+	return runInteractiveShell(ctx, conn, conn, commands, shellStreamConfig{
+		lineEnding:       "\r\n",
+		waitInitialReady: false,
+		transform:        stripIAC,
+		setReadDeadline: func() {
+			if dl, ok := ctx.Deadline(); ok {
+				_ = conn.SetReadDeadline(dl)
+			} else {
+				_ = conn.SetReadDeadline(time.Now().Add(timeout))
+			}
+		},
+		closeOnExit: false,
+	})
+}
+
+type shellPhase int
+
+const (
+	shellPhaseInit shellPhase = iota
+	shellPhaseWaitCmdOutput
+	shellPhaseWaitMarker
+)
+
+func hasTrailingPaginationPrompt(tail []byte) bool {
+	if len(tail) == 0 {
+		return false
+	}
+	trimmed := strings.ToLower(strings.TrimRight(string(tail), " \t"))
+	if i := strings.LastIndexAny(trimmed, "\r\n"); i >= 0 {
+		trimmed = trimmed[i+1:]
+	}
+	return strings.Contains(trimmed, "---- more ----") || strings.Contains(trimmed, "--more--")
+}
+
+func hasTrailingCLIPrompt(tail []byte) bool {
+	if len(tail) == 0 || hasTrailingPaginationPrompt(tail) {
+		return false
+	}
+	raw := string(tail)
+	trimmed := strings.TrimRight(raw, " \t")
+	if trimmed == "" || strings.HasSuffix(trimmed, "\n") || strings.HasSuffix(trimmed, "\r") {
+		return false
+	}
+	if i := strings.LastIndexAny(trimmed, "\r\n"); i >= 0 {
+		trimmed = trimmed[i+1:]
+	}
+	trimmed = strings.TrimSpace(trimmed)
+	if len(trimmed) < 2 || len(trimmed) > 64 {
+		return false
+	}
+	if (strings.HasPrefix(trimmed, "<") && strings.HasSuffix(trimmed, ">") && strings.Count(trimmed, "<") == 1 && strings.Count(trimmed, ">") == 1) ||
+		(strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") && strings.Count(trimmed, "[") == 1 && strings.Count(trimmed, "]") == 1) {
+		return true
+	}
+	last := trimmed[len(trimmed)-1]
+	if (last == '>' || last == '#') && !strings.ContainsAny(trimmed[:len(trimmed)-1], " \t<>[]") {
+		return true
+	}
+	return false
+}
+
+func resetTimer(t *time.Timer, d time.Duration) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+	t.Reset(d)
+}
+
+func stopTimer(t *time.Timer) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+}
+
+func runInteractiveShell(ctx context.Context, w io.WriteCloser, r io.Reader, commands []string, cfg shellStreamConfig) ([]string, error) {
+	outputs := make([]string, len(commands))
+	if len(commands) == 0 {
+		return outputs, nil
+	}
+
+	readDone := make(chan struct{})
+	writerDone := make(chan struct{})
+	writeCh := make(chan string, 16)
+	defer close(readDone)
+
+	go func() {
+		defer close(writerDone)
+		if cfg.closeOnExit {
+			defer w.Close()
+		}
+		for {
+			select {
+			case msg, ok := <-writeCh:
+				if !ok {
+					return
+				}
+				if _, err := io.WriteString(w, msg); err != nil {
+					return
+				}
+			case <-readDone:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	readCh := make(chan []byte)
+	readErrCh := make(chan error, 1)
+	go func() {
+		defer close(readCh)
+		buf := make([]byte, 8192)
+		for {
+			if cfg.setReadDeadline != nil {
+				cfg.setReadDeadline()
+			}
+			n, err := r.Read(buf)
+			if n > 0 {
+				raw := buf[:n]
+				if cfg.transform != nil {
+					raw = cfg.transform(raw)
+				}
+				if len(raw) > 0 {
+					chunk := make([]byte, len(raw))
+					copy(chunk, raw)
+					select {
+					case readCh <- chunk:
+					case <-readDone:
+						return
+					}
+				}
+			}
+			if err != nil {
+				if err != io.EOF {
+					select {
+					case readErrCh <- err:
+					default:
+					}
+				}
+				return
+			}
+		}
+	}()
+
+	sendLine := func(s string) {
+		select {
+		case writeCh <- s:
+		case <-ctx.Done():
+		}
+	}
+
+	var output []byte
+	cursor := 0
+	current := 0
+	cmdStartCursor := 0
+	moreCursor := 0
+	echoStartCursor := 0
+	promptSeenSinceCmd := false
+	cmdMarker := []byte(nil)
+
+	initTimer := time.NewTimer(shellInitialReadyWait)
+	idleTimer := time.NewTimer(shellIdleSettleDelay)
+	maxSettleTimer := time.NewTimer(shellMaxSettleWait)
+	noEchoTimer := time.NewTimer(shellNoEchoPromptWait)
+	defer initTimer.Stop()
+	defer idleTimer.Stop()
+	defer maxSettleTimer.Stop()
+	defer noEchoTimer.Stop()
+	stopTimer(idleTimer)
+	stopTimer(maxSettleTimer)
+	stopTimer(noEchoTimer)
+
+	phase := shellPhaseInit
+	sendMarker := func() {
+		echoStartCursor = len(output)
+		sendLine("echo " + string(cmdMarker) + cfg.lineEnding)
+		phase = shellPhaseWaitMarker
+		stopTimer(idleTimer)
+		stopTimer(maxSettleTimer)
+		if promptSeenSinceCmd {
+			resetTimer(noEchoTimer, shellNoEchoPromptWait)
+		}
+	}
+
+	startNextCommand := func() {
+		cmdMarker = []byte(newShellCommandMarker(current))
+		cmdStartCursor = len(output)
+		moreCursor = len(output)
+		promptSeenSinceCmd = false
+		trimmed := strings.TrimSpace(commands[current])
+		if trimmed == "" {
+			sendMarker()
+			return
+		}
+		sendLine(trimmed + cfg.lineEnding)
+		phase = shellPhaseWaitCmdOutput
+		resetTimer(idleTimer, shellIdleSettleDelay)
+		resetTimer(maxSettleTimer, shellMaxSettleWait)
+	}
+
+	finishCommand := func(endPos int, nextCursor int) (bool, error) {
+		if endPos < cursor {
+			endPos = cursor
+		}
+		outputs[current] = string(output[cursor:endPos])
+		cursor = nextCursor
+		current++
+		stopTimer(idleTimer)
+		stopTimer(maxSettleTimer)
+		stopTimer(noEchoTimer)
+		if current >= len(commands) {
+			sendLine("quit" + cfg.lineEnding)
+			close(writeCh)
+			waitQuit := time.NewTimer(shellQuitFlushDelay)
+			select {
+			case <-writerDone:
+				waitQuit.Stop()
+			case <-ctx.Done():
+				waitQuit.Stop()
+			case <-waitQuit.C:
+			}
+			return true, nil
+		}
+		startNextCommand()
+		return false, nil
+	}
+
+	if !cfg.waitInitialReady {
+		stopTimer(initTimer)
+		startNextCommand()
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			if current < len(outputs) && cursor < len(output) {
+				outputs[current] = string(output[cursor:])
+			}
+			return outputs, ctx.Err()
+
+		case <-initTimer.C:
+			if phase == shellPhaseInit {
+				startNextCommand()
+			}
+
+		case <-idleTimer.C:
+			if phase == shellPhaseWaitCmdOutput {
+				sendMarker()
+			}
+
+		case <-maxSettleTimer.C:
+			if phase == shellPhaseWaitCmdOutput {
+				sendMarker()
+			}
+
+		case <-noEchoTimer.C:
+			if phase == shellPhaseWaitMarker && promptSeenSinceCmd {
+				done, err := finishCommand(echoStartCursor, len(output))
+				if done {
+					return outputs, err
+				}
+			}
+
+		case chunk, ok := <-readCh:
+			if !ok {
+				if ctx.Err() != nil {
+					if current < len(outputs) && cursor < len(output) {
+						outputs[current] = string(output[cursor:])
+					}
+					return outputs, ctx.Err()
+				}
+				if current < len(outputs) && cursor < len(output) {
+					outputs[current] = string(output[cursor:])
+				}
+				select {
+				case readErr := <-readErrCh:
+					if current < len(commands) {
+						return outputs, fmt.Errorf("CLI 读取失败: %w", readErr)
+					}
+				default:
+				}
+				return outputs, nil
+			}
+
+			if len(output)+len(chunk) > maxShellOutputBytes {
+				remaining := maxShellOutputBytes - len(output)
+				if remaining > 0 {
+					output = append(output, chunk[:remaining]...)
+				}
+				if current < len(outputs) && cursor < len(output) {
+					outputs[current] = string(output[cursor:])
+				}
+				return outputs, fmt.Errorf("CLI 输出超过 %d 字节上限", maxShellOutputBytes)
+			}
+			output = append(output, chunk...)
+
+			switch phase {
+			case shellPhaseInit:
+				if hasTrailingCLIPrompt(output) {
+					stopTimer(initTimer)
+					startNextCommand()
+				}
+			case shellPhaseWaitCmdOutput:
+				resetTimer(idleTimer, shellIdleSettleDelay)
+				tail := output[cmdStartCursor:]
+				if len(output) > moreCursor && hasTrailingPaginationPrompt(output[moreCursor:]) {
+					moreCursor = len(output)
+					sendLine(" ")
+					continue
+				}
+				if hasTrailingCLIPrompt(tail) {
+					promptSeenSinceCmd = true
+					sendMarker()
+				}
+			case shellPhaseWaitMarker:
+				for current < len(commands) && phase == shellPhaseWaitMarker {
+					if idx := bytes.Index(output[cursor:], cmdMarker); idx >= 0 {
+						done, err := finishCommand(cursor+idx, cursor+idx+len(cmdMarker))
+						if done {
+							return outputs, err
+						}
+						continue
+					}
+					if promptSeenSinceCmd && len(output) > echoStartCursor {
+						afterEcho := output[echoStartCursor:]
+						if hasTrailingCLIPrompt(afterEcho) {
+							done, err := finishCommand(echoStartCursor, len(output))
+							if done {
+								return outputs, err
+							}
+						}
+					}
+					break
+				}
+			}
+		}
+	}
+}
+
+func isPagerCommand(cmd string) bool {
+	lower := strings.ToLower(strings.TrimSpace(cmd))
+	return strings.HasPrefix(lower, "screen-length")
+}
+
+func newShellCommandMarker(idx int) string {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err == nil {
+		return fmt.Sprintf("__INSPECT_END_%s_%d__", hex.EncodeToString(raw[:]), idx)
+	}
+	return fmt.Sprintf("__INSPECT_END_%x_%d__", time.Now().UnixNano(), idx)
 }

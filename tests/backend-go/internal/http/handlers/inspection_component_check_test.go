@@ -1,10 +1,22 @@
 package handlers_test
 
 import (
+	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
+	_ "unsafe"
 
 	"github.com/your-org/inspect-system/backend-go/internal/devices"
+	"github.com/your-org/inspect-system/backend-go/internal/devices/cliconn"
+	handlers "github.com/your-org/inspect-system/backend-go/internal/http/handlers"
+	"github.com/your-org/inspect-system/backend-go/internal/inspection"
+	"github.com/your-org/inspect-system/backend-go/internal/sshutil"
 )
+
+//go:linkname executeSNMPCheckWithDevice github.com/your-org/inspect-system/backend-go/internal/http/handlers.InspectionHandler.executeSNMPCheckWithDevice
+func executeSNMPCheckWithDevice(h handlers.InspectionHandler, ctx context.Context, result *inspection.Result, device *devices.Device, probeResult *devices.ProbeResult, snmpMetrics *devices.SNMPMetrics, checkItem map[string]interface{})
 
 func f64(v float64) *float64 { return &v }
 
@@ -373,4 +385,162 @@ func TestFirmwareVersion_NotCollectedSkips(t *testing.T) {
 	if result := runMetricCheck(t, "firmware_version", &devices.SNMPMetrics{}, nil); result.Status != "skip" {
 		t.Errorf("未采集到版本应判 skip，实际 %q", result.Status)
 	}
+}
+
+func TestPowerStatus_CLIFallbackAndBuiltinFixedPower(t *testing.T) {
+	item := map[string]interface{}{"name": "电源状态", "type": "snmp", "metric": "power_status"}
+
+	t.Run("S5720S-52P-LI-AC SNMP无电源+SSH -> CLI回退display device命中PowerOn Normal -> pass并输出明细", func(t *testing.T) {
+		called := false
+		h := handlers.InspectionHandler{
+			CLIShellRunner: func(ctx context.Context, target cliconn.Target, commands []string, hostKeys *sshutil.SSHHostKeyStore, timeout time.Duration) ([]string, error) {
+				called = true
+				return []string{
+					"",
+					"Error: Unrecognized command found at '^' position.",
+					"Slot Sub Type Online Power Register Status Role\n0 - S5720S-52P-LI-AC Present PowerOn Registered Normal Master\n      PWR1 POWER Present PowerOn Registered Normal NA\n",
+				}, nil
+			},
+		}
+		device := &devices.Device{
+			ID:          1,
+			IPAddress:   "10.0.1.10",
+			Vendor:      "huawei",
+			Model:       strPtr("S5720S-52P-LI-AC"),
+			SshUsername: strPtr("admin"),
+			SshPassword: strPtr("secret"),
+		}
+		metrics := &devices.SNMPMetrics{
+			Model: strPtr("S5720S-52P-LI-AC"),
+			Diagnostics: &devices.SNMPCollectionDiagnostics{
+				EffectiveVendor: "huawei",
+			},
+		}
+		result := &inspection.Result{}
+		executeSNMPCheckWithDevice(h, context.Background(), result, device, snmpReachableProbe(), metrics, item)
+
+		if !called {
+			t.Fatal("SNMP 无电源时应触发 CLI 回退")
+		}
+		if result.Status != "pass" {
+			t.Fatalf("Status = %q, want pass (msg=%v)", result.Status, result.Message)
+		}
+		if result.Message == nil || !strings.Contains(*result.Message, "（通过 CLI display device 回退采集）") {
+			t.Fatalf("Message = %v, 期望包含 CLI 回退标识", result.Message)
+		}
+		payload := decodeDetails(t, result)
+		if got := payload["collection_source"]; got != "cli:display device" {
+			t.Fatalf("collection_source = %v, want cli:display device", got)
+		}
+		rows := detailRows(t, payload, "components")
+		if len(rows) != 1 || rowString(t, rows[0], "verdict") != "pass" {
+			t.Fatalf("components = %+v, want 1 pass entry", rows)
+		}
+	})
+
+	t.Run("S5720S-52P-LI-AC SNMP无电源+SSH -> CLI返回PWR PowerOff Abnormal -> fail", func(t *testing.T) {
+		h := handlers.InspectionHandler{
+			CLIShellRunner: func(ctx context.Context, target cliconn.Target, commands []string, hostKeys *sshutil.SSHHostKeyStore, timeout time.Duration) ([]string, error) {
+				return []string{
+					"",
+					"",
+					"0 - S5720S-52P-LI-AC Present PowerOn Registered Normal Master\n      PWR1 POWER Present PowerOff Registered Abnormal NA\n",
+				}, nil
+			},
+		}
+		device := &devices.Device{
+			ID:          2,
+			IPAddress:   "10.0.1.11",
+			Vendor:      "huawei",
+			Model:       strPtr("S5720S-52P-LI-AC"),
+			SshUsername: strPtr("admin"),
+			SshPassword: strPtr("secret"),
+		}
+		result := &inspection.Result{}
+		executeSNMPCheckWithDevice(h, context.Background(), result, device, snmpReachableProbe(), &devices.SNMPMetrics{Model: strPtr("S5720S-52P-LI-AC")}, item)
+
+		if result.Status != "fail" {
+			t.Fatalf("Status = %q, want fail (msg=%v)", result.Status, result.Message)
+		}
+		if result.Message == nil || !strings.Contains(*result.Message, "（通过 CLI display device 回退采集）") {
+			t.Fatalf("Message = %v", result.Message)
+		}
+	})
+
+	t.Run("S5720S-52P-LI-AC SNMP无电源+未配置CLI -> not_applicable且提示内置固定电源与配置SSH引导", func(t *testing.T) {
+		var h handlers.InspectionHandler
+		device := &devices.Device{
+			ID:        3,
+			IPAddress: "10.0.1.12",
+			Vendor:    "huawei",
+			Model:     strPtr("S5720S-52P-LI-AC"),
+		}
+		result := &inspection.Result{}
+		executeSNMPCheckWithDevice(h, context.Background(), result, device, snmpReachableProbe(), &devices.SNMPMetrics{Model: strPtr("S5720S-52P-LI-AC")}, item)
+
+		if result.Status != "not_applicable" {
+			t.Fatalf("Status = %q, want not_applicable (msg=%v)", result.Status, result.Message)
+		}
+		if result.ActualValue == nil || *result.ActualValue != "内置固定电源（无独立电源 SNMP MIB）" {
+			t.Fatalf("ActualValue = %v", result.ActualValue)
+		}
+		if result.Message == nil || !strings.Contains(*result.Message, "内置固定电源") || !strings.Contains(*result.Message, "SSH/Telnet") {
+			t.Fatalf("Message = %v", result.Message)
+		}
+	})
+
+	t.Run("可插拔电源机型S5720-36C-EI-AC SNMP无电源+未配置CLI -> 保持skip", func(t *testing.T) {
+		var h handlers.InspectionHandler
+		device := &devices.Device{
+			ID:        4,
+			IPAddress: "10.0.1.13",
+			Vendor:    "huawei",
+			Model:     strPtr("S5720-36C-EI-AC"),
+		}
+		result := &inspection.Result{}
+		executeSNMPCheckWithDevice(h, context.Background(), result, device, snmpReachableProbe(), &devices.SNMPMetrics{Model: strPtr("S5720-36C-EI-AC")}, item)
+
+		if result.Status != "skip" {
+			t.Fatalf("Status = %q, want skip (msg=%v)", result.Status, result.Message)
+		}
+	})
+
+	t.Run("SNMP已含已知电源时不调用CLI且CLI失败错误脱敏截断", func(t *testing.T) {
+		called := false
+		h := handlers.InspectionHandler{
+			CLIShellRunner: func(ctx context.Context, target cliconn.Target, commands []string, hostKeys *sshutil.SSHHostKeyStore, timeout time.Duration) ([]string, error) {
+				called = true
+				return nil, fmt.Errorf("SSH auth failed with password SuperSecretPass123! and long detail %s", strings.Repeat("x", 150))
+			},
+		}
+		device := &devices.Device{
+			ID:          5,
+			IPAddress:   "10.0.1.14",
+			Vendor:      "huawei",
+			Model:       strPtr("S5720S-52P-LI-AC"),
+			SshUsername: strPtr("admin"),
+			SshPassword: strPtr("SuperSecretPass123!"),
+		}
+		// 1) SNMP 已有正常电源 -> 零 CLI 开销
+		resKnown := &inspection.Result{}
+		executeSNMPCheckWithDevice(h, context.Background(), resKnown, device, snmpReachableProbe(), &devices.SNMPMetrics{
+			Model:      strPtr("S5720S-52P-LI-AC"),
+			Components: []devices.ComponentStatusMetrics{component("power", "1", 1)},
+		}, item)
+		if called || resKnown.Status != "pass" {
+			t.Fatalf("called=%v status=%q, want called=false and pass", called, resKnown.Status)
+		}
+
+		// 2) SNMP 无电源 + CLI 失败 -> not_applicable 且绝不泄露密码且错误截断
+		resFail := &inspection.Result{}
+		executeSNMPCheckWithDevice(h, context.Background(), resFail, device, snmpReachableProbe(), &devices.SNMPMetrics{
+			Model: strPtr("S5720S-52P-LI-AC"),
+		}, item)
+		if resFail.Status != "not_applicable" || resFail.Message == nil {
+			t.Fatalf("status=%q msg=%v", resFail.Status, resFail.Message)
+		}
+		if strings.Contains(*resFail.Message, "SuperSecretPass123!") {
+			t.Fatalf("错误提示不得泄露凭据: %s", *resFail.Message)
+		}
+	})
 }
