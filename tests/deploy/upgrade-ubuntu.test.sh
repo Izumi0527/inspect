@@ -864,6 +864,108 @@ else
     rm -rf "$bk_tmp"
 fi
 
+# ---------- 用例 28：工作目录切换与 pnpm 错误透出 ----------
+CT_SRC="$(extract_fn check_toolchain)"
+RBS_SRC="$(extract_fn rollback_before_swap)"
+if [[ -z "$CT_SRC" || -z "$RBS_SRC" ]]; then
+    ng "未能提取 check_toolchain() 或 rollback_before_swap() 定义"
+else
+    tc_tmp="$(mktemp -d)"
+    caller_dir="$tc_tmp/caller"
+    app_root="$tc_tmp/app_root"
+    mock_bin="$tc_tmp/bin"
+    mkdir -p "$caller_dir" "$app_root/app/frontend" "$mock_bin"
+
+    cat >"$mock_bin/git" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+    cat >"$mock_bin/go" <<'EOF'
+#!/usr/bin/env bash
+echo "go1.23.5"
+EOF
+    cat >"$mock_bin/node" <<'EOF'
+#!/usr/bin/env bash
+echo "v20.18.0"
+EOF
+    cat >"$mock_bin/pnpm" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${MOCK_PNPM_FAIL:-false}" == "true" ]]; then
+    echo "Error: EACCES: permission denied, open '/home/cai/package.json'" >&2
+    exit 1
+fi
+if [[ "$PWD" != "${EXPECTED_PNPM_CWD:-}" ]]; then
+    echo "EACCES: permission denied, open \"$PWD/package.json\"" >&2
+    exit 1
+fi
+echo "9.15.0"
+EOF
+    chmod +x "$mock_bin/git" "$mock_bin/go" "$mock_bin/node" "$mock_bin/pnpm"
+
+    # 28a：check_toolchain 在调用者目录启动时，必须切换到 app_root/app/frontend 执行 pnpm
+    probe="$(mktemp)"
+    {
+        printf 'PATH=%q:"$PATH"\n' "$mock_bin"
+        printf 'DRY_RUN=false\nAPP_USER=inspect\n'
+        printf 'APP_ROOT=%q\nAPP_SRC=%q\n' "$app_root" "$app_root/app"
+        printf 'GO_BIN=""\nPNPM_ERR_FILE=""\nCURRENT_STAGE=""\n'
+        printf 'EXPECTED_PNPM_CWD=%q\n' "$app_root/app/frontend"
+        printf 'export EXPECTED_PNPM_CWD\n'
+        printf 'step_banner() { :; }; info() { :; }; warn() { :; }\n'
+        printf 'success() { echo "SUCCESS:$*"; }\n'
+        printf 'die() { echo "DIE:$*"; exit 99; }\n'
+        printf 'sudo() { shift 2; "$@"; }\n'
+        printf '%s\n%s\n' "$VG_SRC" "$CT_SRC"
+        printf 'cd %q || exit 1\n' "$caller_dir"
+        printf 'check_toolchain\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q 'pnpm 9.15.0' <<<"$out"; then
+        ok "28a: check_toolchain 切换工作目录至 frontend 后成功执行 pnpm"
+    else
+        ng "28a: check_toolchain 未正确切换工作目录或 pnpm 检查失败" "rc=$rc out=$out"
+    fi
+
+    # 28b：mock pnpm 失败时，真实 stderr 错误必须透出并在 die 中提示目录权限
+    probe="$(mktemp)"
+    {
+        printf 'PATH=%q:"$PATH"\n' "$mock_bin"
+        printf 'DRY_RUN=false\nAPP_USER=inspect\n'
+        printf 'APP_ROOT=%q\nAPP_SRC=%q\n' "$app_root" "$app_root/app"
+        printf 'GO_BIN=""\nPNPM_ERR_FILE=""\nCURRENT_STAGE=""\n'
+        printf 'export MOCK_PNPM_FAIL=true\n'
+        printf 'step_banner() { :; }; info() { :; }; warn() { :; }\n'
+        printf 'success() { echo "SUCCESS:$*"; }\n'
+        printf 'die() { echo "DIE:$*"; exit 99; }\n'
+        printf 'sudo() { shift 2; "$@"; }\n'
+        printf '%s\n%s\n' "$VG_SRC" "$CT_SRC"
+        printf 'cd %q || exit 1\n' "$caller_dir"
+        printf 'check_toolchain\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 99 ]] \
+        && grep -q 'DIE:用户 inspect 执行 pnpm 失败' <<<"$out" \
+        && grep -q 'EACCES: permission denied' <<<"$out"; then
+        ok "28b: check_toolchain 在 pnpm 失败时透出真实 stderr 错误"
+    else
+        ng "28b: check_toolchain 未透出 pnpm 真实报错或退出码异常" "rc=$rc out=$out"
+    fi
+
+    # 28c：静态断言 preflight / build_frontend / rollback_before_swap / rollback_and_die 切换目录
+    if grep -q 'cd "\$APP_ROOT"' <<<"$PF_SRC" \
+        && grep -q 'cd "\${APP_SRC}/frontend"' <<<"$BF_SRC" \
+        && grep -q 'cd "\${APP_SRC}/frontend"' <<<"$RBS_SRC" \
+        && grep -q 'cd "\${APP_SRC}/frontend"' <<<"$RB_SRC"; then
+        ok "28c: preflight / build_frontend / rollback_* 均包含目标工作目录切换"
+    else
+        ng "28c: 部分关键函数缺少工作目录切换"
+    fi
+
+    rm -rf "$tc_tmp"
+fi
+
 printf '\n'
 if [[ "$FAIL" -gt 0 ]]; then
     printf '\033[31m失败 %d 项\033[0m，通过 %d 项\n' "$FAIL" "$PASS"

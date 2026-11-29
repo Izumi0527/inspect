@@ -84,6 +84,7 @@ NEW_VERSION=""
 GO_BIN="/usr/local/go/bin/go"
 BACKUP_FILE=""
 FETCH_ERR_FILE=""
+PNPM_ERR_FILE=""
 SOURCE_UPDATED=false
 FRONTEND_BACKED_UP=false
 FRONTEND_BUILT=false
@@ -151,7 +152,7 @@ heartbeat_stop() {
 cleanup() {
     heartbeat_stop
     sudo -u "$APP_USER" rm -f "$STAGE_BIN" "$SEED_STAGE_BIN" 2>/dev/null || true
-    rm -f "${FETCH_ERR_FILE:-}" 2>/dev/null || true
+    rm -f "${FETCH_ERR_FILE:-}" "${PNPM_ERR_FILE:-}" 2>/dev/null || true
 }
 
 on_interrupt() {
@@ -315,6 +316,10 @@ ${missing}请先执行 scripts/deploy-ubuntu.sh"
             warn "${APP_ROOT} 可用磁盘空间较紧张（${avail_mb} MB，建议预留 >= ${WARN_DISK_MB} MB）"
         fi
     fi
+
+    # 脱离调用者家目录（Ubuntu 默认 /home/<user> 权限 0750，降权为 APP_USER
+    # 执行 corepack/pnpm 等会扫描 cwd 的命令时将触发 EACCES）
+    cd "$APP_ROOT" || die "无法切换到应用根目录 ${APP_ROOT}"
 
     success "前置检查通过"
 }
@@ -535,9 +540,28 @@ check_toolchain() {
     fi
 
     command -v pnpm >/dev/null 2>&1 || die "未检测到 pnpm——请先完成初始部署（corepack enable）"
-    local pnpm_ver
-    pnpm_ver="$(sudo -u "$APP_USER" env HOME="$APP_ROOT" pnpm --version 2>/dev/null || true)"
-    [[ -n "$pnpm_ver" ]] || die "用户 ${APP_USER} 执行 pnpm 失败（请检查 corepack 激活状态）"
+    local pnpm_cwd="" pnpm_ver="" pnpm_err="" pnpm_rc=0
+    if [[ -d "${APP_SRC}/frontend" ]]; then
+        pnpm_cwd="${APP_SRC}/frontend"
+    elif [[ -d "$APP_ROOT" ]]; then
+        pnpm_cwd="$APP_ROOT"
+    fi
+    PNPM_ERR_FILE="$(mktemp)"
+    pnpm_ver="$(
+        if [[ -n "$pnpm_cwd" ]]; then
+            cd "$pnpm_cwd" || exit 1
+        fi
+        sudo -u "$APP_USER" env HOME="$APP_ROOT" pnpm --version 2>"$PNPM_ERR_FILE"
+    )" || pnpm_rc=$?
+    pnpm_err="$(cat "$PNPM_ERR_FILE" 2>/dev/null || true)"
+    rm -f "$PNPM_ERR_FILE"
+    PNPM_ERR_FILE=""
+    if [[ $pnpm_rc -ne 0 || -z "$pnpm_ver" ]]; then
+        if [[ -n "$pnpm_err" ]]; then
+            printf '%s\n' "$pnpm_err" >&2
+        fi
+        die "用户 ${APP_USER} 执行 pnpm 失败（请检查 corepack 激活状态及目录权限）"
+    fi
 
     success "工具链就绪 (go ${installed}, node ${node_ver}, pnpm ${pnpm_ver})"
 }
@@ -588,9 +612,11 @@ rollback_before_swap() {
     fi
 
     if [[ "$LOCKFILE_CHANGED" == true && "$FRONTEND_BUILT" == true ]]; then
-        with_timeout "$CMD_TIMEOUT" sudo -u "$APP_USER" env HOME="$APP_ROOT" npm_config_registry="$NPM_REGISTRY" \
-            pnpm --dir "${APP_SRC}/frontend" install --frozen-lockfile --prefer-offline >/dev/null 2>&1 \
-            || warn "回滚还原前端依赖失败，请手动检查 node_modules"
+        (
+            cd "${APP_SRC}/frontend" || exit 1
+            with_timeout "$CMD_TIMEOUT" sudo -u "$APP_USER" env HOME="$APP_ROOT" npm_config_registry="$NPM_REGISTRY" \
+                pnpm --dir "${APP_SRC}/frontend" install --frozen-lockfile --prefer-offline >/dev/null 2>&1
+        ) || warn "回滚还原前端依赖失败，请手动检查 node_modules"
     fi
 
     if [[ "$FRONTEND_BACKED_UP" == true ]]; then
@@ -671,22 +697,32 @@ build_frontend() {
 
     heartbeat_start "前端依赖安装"
     local install_rc=0
-    run_build_cmd sudo -u "$APP_USER" env \
-        "HOME=${APP_ROOT}" \
-        "npm_config_registry=${NPM_REGISTRY}" \
-        pnpm --dir "${APP_SRC}/frontend" install --frozen-lockfile --prefer-offline || install_rc=$?
+    (
+        if [[ "$DRY_RUN" != true ]]; then
+            cd "${APP_SRC}/frontend" || exit 1
+        fi
+        run_build_cmd sudo -u "$APP_USER" env \
+            "HOME=${APP_ROOT}" \
+            "npm_config_registry=${NPM_REGISTRY}" \
+            pnpm --dir "${APP_SRC}/frontend" install --frozen-lockfile --prefer-offline
+    ) || install_rc=$?
     heartbeat_stop
     [[ $install_rc -eq 0 ]] || rollback_before_swap "前端依赖安装失败（已还原源码与旧版 .next 产物，旧版服务仍在运行，未受影响）"
 
     heartbeat_start "前端 Next.js 构建"
     local build_rc=0
-    run_build_cmd sudo -u "$APP_USER" env \
-        "HOME=${APP_ROOT}" \
-        "npm_config_registry=${NPM_REGISTRY}" \
-        "NODE_OPTIONS=--max-old-space-size=${BUILD_MEM_MB}" \
-        "NEXT_TELEMETRY_DISABLED=1" \
-        "NEXT_PUBLIC_APP_VERSION=${NEW_VERSION}" \
-        pnpm --dir "${APP_SRC}/frontend" run build || build_rc=$?
+    (
+        if [[ "$DRY_RUN" != true ]]; then
+            cd "${APP_SRC}/frontend" || exit 1
+        fi
+        run_build_cmd sudo -u "$APP_USER" env \
+            "HOME=${APP_ROOT}" \
+            "npm_config_registry=${NPM_REGISTRY}" \
+            "NODE_OPTIONS=--max-old-space-size=${BUILD_MEM_MB}" \
+            "NEXT_TELEMETRY_DISABLED=1" \
+            "NEXT_PUBLIC_APP_VERSION=${NEW_VERSION}" \
+            pnpm --dir "${APP_SRC}/frontend" run build
+    ) || build_rc=$?
     heartbeat_stop
     [[ $build_rc -eq 0 ]] || rollback_before_swap "前端构建失败（已还原源码与旧版 .next 产物，旧版服务未受影响）"
 
@@ -782,9 +818,11 @@ rollback_and_die() {
     fi
 
     if [[ "$LOCKFILE_CHANGED" == true && "$FRONTEND_BUILT" == true ]]; then
-        with_timeout "$CMD_TIMEOUT" sudo -u "$APP_USER" env HOME="$APP_ROOT" npm_config_registry="$NPM_REGISTRY" \
-            pnpm --dir "${APP_SRC}/frontend" install --frozen-lockfile --prefer-offline >/dev/null 2>&1 \
-            || warn "回滚还原前端依赖失败，请手动检查 node_modules"
+        (
+            cd "${APP_SRC}/frontend" || exit 1
+            with_timeout "$CMD_TIMEOUT" sudo -u "$APP_USER" env HOME="$APP_ROOT" npm_config_registry="$NPM_REGISTRY" \
+                pnpm --dir "${APP_SRC}/frontend" install --frozen-lockfile --prefer-offline >/dev/null 2>&1
+        ) || warn "回滚还原前端依赖失败，请手动检查 node_modules"
     fi
 
     systemctl restart "$BACKEND_UNIT" 2>/dev/null || warn "回滚后重启 ${BACKEND_UNIT} 失败"
