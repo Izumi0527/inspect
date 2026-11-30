@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     基于 docker-compose.prod.yml 启动、停止、查看生产环境服务。
-    默认只启动核心服务；如需 Nginx 或监控组件，需要显式开启对应 profile。
+    默认只启动核心服务；如需 Nginx 反向代理，需要显式开启对应 profile。
 
 .PARAMETER Action
     执行动作：start、stop、restart、status、logs、build、pull、config、down。
@@ -15,9 +15,6 @@
 
 .PARAMETER WithNginx
     启用 with-nginx profile，启动 Nginx 反向代理。
-
-.PARAMETER Monitoring
-    启用 monitoring profile，启动 Prometheus 与 Grafana。
 
 .PARAMETER Service
     限定要操作的服务名称，例如 backend、frontend、postgres。
@@ -54,8 +51,8 @@
     使用 .env.production 或 .env 启动生产核心服务。
 
 .EXAMPLE
-    .\scripts\prod-start.ps1 -WithNginx -Monitoring
-    启动生产核心服务，并启用 Nginx 与监控 profile。
+    .\scripts\prod-start.ps1 -WithNginx
+    启动生产核心服务，并启用 Nginx profile。
 
 .EXAMPLE
     .\scripts\prod-start.ps1 -Action logs -Service backend -Follow
@@ -70,8 +67,6 @@ param(
     [string]$EnvFile,
 
     [switch]$WithNginx,
-
-    [switch]$Monitoring,
 
     [string[]]$Service = @(),
 
@@ -101,10 +96,26 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$Script:ProjectRoot = Split-Path -Parent $PSScriptRoot
-if ([string]::IsNullOrWhiteSpace($Script:ProjectRoot)) {
-    $Script:ProjectRoot = (Get-Location).Path
+$Script:ScriptRoot = $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Script:ScriptRoot) -and $MyInvocation.MyCommand.Path) {
+    $Script:ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 }
+if ([string]::IsNullOrWhiteSpace($Script:ScriptRoot)) {
+    $candidateScriptsDir = Join-Path (Get-Location).Path "scripts"
+    if (Test-Path -LiteralPath (Join-Path $candidateScriptsDir "lib\common.ps1")) {
+        $Script:ScriptRoot = $candidateScriptsDir
+    } else {
+        $Script:ScriptRoot = (Get-Location).Path
+    }
+}
+. (Join-Path $Script:ScriptRoot 'lib\common.ps1')
+$Script:ProjectRoot = Resolve-ProjectRoot -ScriptRoot $Script:ScriptRoot
+
+# 应用版本注入 docker build args（backend ldflags / 前端 NEXT_PUBLIC_APP_VERSION）。
+# 权威源是仓库根 VERSION，与 prod-start.sh、release.yml、build-installer.ps1 保持同一口径；
+# 若外部未设且 VERSION 存在则读取 trim，否则回退 0.0.0。
+$env:APP_VERSION = Get-AppVersion -ProjectRoot $Script:ProjectRoot -Default "0.0.0"
+
 $Script:ComposeFile = Join-Path $Script:ProjectRoot "docker-compose.prod.yml"
 $Script:SelectedEnvFile = $null
 $Script:ComposeExecutable = $null
@@ -154,7 +165,6 @@ function Show-Help {
     Write-Host "常用选项:"
     Write-Host "  -EnvFile <file>     指定环境变量文件，默认使用 .env.production（缺失时按 .env.example 自动生成）"
     Write-Host "  -WithNginx          启用 with-nginx profile"
-    Write-Host "  -Monitoring         启用 monitoring profile"
     Write-Host "  -Service <name[]>   限定服务，例如 backend, frontend"
     Write-Host "  -Pull               start 前先拉取镜像"
     Write-Host "  -Build              start 时追加 --build"
@@ -162,6 +172,7 @@ function Show-Help {
     Write-Host "  -Tail <n>           logs 输出行数，默认 200"
     Write-Host "  -Wait <seconds>     start 后等待秒数，默认 20"
     Write-Host "  -NoDetach           start 时前台运行"
+    Write-Host "  -RemoveVolumes      down 时追加 -v，删除生产数据卷"
     Write-Host "  -SkipConfigCheck    跳过生产必需环境变量检查"
     Write-Host "  -DryRun             只打印命令，不实际执行"
     Write-Host "  -Help               显示帮助"
@@ -169,50 +180,12 @@ function Show-Help {
     Write-Host "示例:"
     Write-Host "  .\scripts\prod-start.ps1"
     Write-Host "  .\scripts\prod-start.ps1 -EnvFile .env.production -Pull -Build"
-    Write-Host "  .\scripts\prod-start.ps1 -WithNginx -Monitoring"
+    Write-Host "  .\scripts\prod-start.ps1 -WithNginx"
     Write-Host "  .\scripts\prod-start.ps1 -Action status"
     Write-Host "  .\scripts\prod-start.ps1 -Action logs -Service backend -Follow"
     Write-Host "  .\scripts\prod-start.ps1 -Action config"
     Write-Host "  .\scripts\prod-start.ps1 -DryRun"
     Write-Host ""
-}
-
-function Get-DotEnvMap {
-    param([string]$Path)
-
-    $map = @{}
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
-        return $map
-    }
-
-    foreach ($line in Get-Content -LiteralPath $Path) {
-        $trimmed = $line.Trim()
-        if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith("#")) {
-            continue
-        }
-
-        $parts = $trimmed -split "=", 2
-        if ($parts.Count -ne 2) {
-            continue
-        }
-
-        $name = $parts[0].Trim()
-        if ([string]::IsNullOrWhiteSpace($name)) {
-            continue
-        }
-
-        $value = $parts[1].Trim()
-        if ($value.Length -ge 2) {
-            $quote = $value.Substring(0, 1)
-            if (($quote -eq '"' -or $quote -eq "'") -and $value.EndsWith($quote)) {
-                $value = $value.Substring(1, $value.Length - 2)
-            }
-        }
-
-        $map[$name] = $value
-    }
-
-    return $map
 }
 
 function Get-ConfigValue {
@@ -260,29 +233,14 @@ function Resolve-ProductionEnvFile {
         return (Resolve-Path -LiteralPath $candidate).ProviderPath
     }
 
-    $productionEnv = Join-Path $Script:ProjectRoot ".env.production"
-    if (Test-Path -LiteralPath $productionEnv) {
-        return (Resolve-Path -LiteralPath $productionEnv).ProviderPath
-    }
-
-    return $null
+    return Resolve-EnvFile -ProjectRoot $Script:ProjectRoot -Candidates @(".env.production")
 }
 
 function Initialize-DockerComposeCommand {
-    $docker = Get-Command "docker" -ErrorAction SilentlyContinue
-    if ($docker) {
-        & docker compose version *> $null
-        if ($LASTEXITCODE -eq 0) {
-            $Script:ComposeExecutable = "docker"
-            $Script:ComposePrefixArgs = @("compose")
-            return
-        }
-    }
-
-    $dockerCompose = Get-Command "docker-compose" -ErrorAction SilentlyContinue
-    if ($dockerCompose) {
-        $Script:ComposeExecutable = "docker-compose"
-        $Script:ComposePrefixArgs = @()
+    $composeInfo = Get-DockerComposeCommand
+    if ($composeInfo.Available) {
+        $Script:ComposeExecutable = $composeInfo.Executable
+        $Script:ComposePrefixArgs = $composeInfo.PrefixArgs
         return
     }
 
@@ -301,10 +259,6 @@ function Get-ComposeBaseArgs {
 
     if ($WithNginx) {
         $args += @("--profile", "with-nginx")
-    }
-
-    if ($Monitoring) {
-        $args += @("--profile", "monitoring")
     }
 
     return $args
@@ -358,9 +312,6 @@ function Test-ProductionConfig {
     }
 
     $required = @("POSTGRES_PASSWORD", "REDIS_PASSWORD", "SECRET_KEY", "JWT_SECRET_KEY")
-    if ($Monitoring) {
-        $required += "GRAFANA_ADMIN_PASSWORD"
-    }
 
     $missing = @()
     foreach ($name in $required) {
@@ -375,7 +326,7 @@ function Test-ProductionConfig {
     }
 
     $weakSecrets = @()
-    foreach ($name in @("SECRET_KEY", "JWT_SECRET_KEY", "GRAFANA_ADMIN_PASSWORD")) {
+    foreach ($name in @("SECRET_KEY", "JWT_SECRET_KEY")) {
         $value = Get-ConfigValue -Name $name
         if ([string]::IsNullOrWhiteSpace($value)) {
             continue
@@ -455,7 +406,7 @@ function Show-StartupSummary {
     } else {
         Write-ColorOutput "  EnvFile: 未使用文件，仅使用当前进程环境变量" "Yellow"
     }
-    Write-ColorOutput "  Profiles: $(if ($WithNginx -or $Monitoring) { @($(if ($WithNginx) { 'with-nginx' }), $(if ($Monitoring) { 'monitoring' })) -join ', ' } else { 'default' })" "White"
+    Write-ColorOutput "  Profiles: $(if ($WithNginx) { 'with-nginx' } else { 'default' })" "White"
     if ($Service.Count -gt 0) {
         Write-ColorOutput "  Services: $($Service -join ', ')" "White"
     }

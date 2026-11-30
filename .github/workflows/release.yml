@@ -1,10 +1,8 @@
-# 发布流水线：推送 v* tag 时构建 Linux 后端产物并创建 GitHub Release
+# 发布流水线：推送 v* tag 或手动触发时构建全量 Linux 发布产物并创建 GitHub Release
 #
 # 产物: inspect_<version>_linux_{amd64,arm64}.tar.gz + 同名 .sha256
-# 构建逻辑一律走 scripts/build-release.sh，保证 CI 与本地产物一致（可本地复现）。
-#
-# 不含前端产物：NEXT_PUBLIC_API_URL / NEXT_PUBLIC_WS_URL 在 next build 阶段内联进客户端
-# bundle，预编译会把构建机域名烤死，前端仍由 deploy-ubuntu.sh 在目标机按域名构建。
+# 内含: bin/inspect-api、bin/inspect-seed、frontend/（Next.js standalone，运行时同源推导）、
+#       database/database-init-complete.sql、VERSION、LICENSE
 
 name: release
 
@@ -24,25 +22,39 @@ permissions:
 
 jobs:
   build:
-    name: 构建发布产物
+    name: 构建全量发布产物
     runs-on: ubuntu-24.04
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: 安装 Go
+      - name: 安装 Go 1.23.x
         uses: actions/setup-go@v5
         with:
-          go-version-file: backend-go/go.mod
+          go-version: '1.23.x'
           cache-dependency-path: backend-go/go.sum
+
+      - name: 安装 pnpm 9.15.0
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - name: 安装 Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: frontend/pnpm-lock.yaml
 
       - name: 解析版本号并校验与 tag 一致
         id: ver
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
           set -euo pipefail
           file_version="$(tr -d ' \t\r\n' < VERSION)"
-          input_version="${{ github.event.inputs.version }}"
-          version="${input_version:-$file_version}"
+          version="${INPUT_VERSION:-$file_version}"
+          version="${version#v}"
 
           # tag 触发时强制 tag 与 VERSION 文件一致，防止发布版本号漂移
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
@@ -54,20 +66,125 @@ jobs:
             version="$file_version"
           fi
 
+          if [[ -z "$version" || ! "$version" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::非法版本号: '${version}'"
+            exit 1
+          fi
+
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "解析到版本号: ${version}"
 
-      - name: 构建 amd64 与 arm64 产物
-        run: ./scripts/build-release.sh --arch amd64,arm64 --version '${{ steps.ver.outputs.version }}'
+      - name: 构建前端 standalone 产物
+        env:
+          NEXT_OUTPUT_STANDALONE: '1'
+          NEXT_PUBLIC_APP_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          # 刻意不设置 NEXT_PUBLIC_API_URL / NEXT_PUBLIC_WS_URL，走运行时同源推导
+          unset NEXT_PUBLIC_API_URL NEXT_PUBLIC_WS_URL || true
+
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir frontend exec next build --no-lint
+
+          stage_fe="build/frontend-standalone"
+          rm -rf "$stage_fe"
+          mkdir -p "$stage_fe"
+
+          if [[ -f frontend/.next/standalone/server.js ]]; then
+            cp -a frontend/.next/standalone/. "$stage_fe/"
+          else
+            nested_server="$(find frontend/.next/standalone -path '*/node_modules' -prune -o -name 'server.js' -type f -print | head -n 1)"
+            if [[ -z "$nested_server" ]]; then
+              echo "::error::未在 frontend/.next/standalone 找到 server.js"
+              find frontend/.next/standalone -maxdepth 3 || true
+              exit 1
+            fi
+            nested_dir="$(dirname "$nested_server")"
+            echo "检测到嵌套 standalone 目录 ${nested_dir}，规范化到 frontend/ 根目录"
+            if [[ -d frontend/.next/standalone/node_modules ]]; then
+              mkdir -p "$stage_fe/node_modules"
+              cp -a frontend/.next/standalone/node_modules/. "$stage_fe/node_modules/"
+            fi
+            cp -a "${nested_dir}/." "$stage_fe/"
+          fi
+
+          mkdir -p "$stage_fe/.next/static"
+          cp -a frontend/.next/static/. "$stage_fe/.next/static/"
+          if [[ -d frontend/public ]]; then
+            mkdir -p "$stage_fe/public"
+            cp -a frontend/public/. "$stage_fe/public/"
+          fi
+
+          if [[ ! -f "$stage_fe/server.js" ]]; then
+            echo "::error::规范化后缺少 ${stage_fe}/server.js"
+            exit 1
+          fi
+
+      - name: 构建 amd64 与 arm64 全量产物
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          ROOT_DIR="$PWD"
+          OUT_DIR="build/release"
+          GO_MODULE="github.com/your-org/inspect-system/backend-go"
+          LDFLAGS="-s -w -X '${GO_MODULE}/internal/config.buildInjectedVersion=${VERSION}'"
+
+          mkdir -p "$OUT_DIR"
+
+          for arch in amd64 arm64; do
+            name="inspect_${VERSION}_linux_${arch}"
+            stage="${OUT_DIR}/${name}"
+            rm -rf "$stage"
+            mkdir -p "${stage}/bin" "${stage}/frontend" "${stage}/database"
+
+            (
+              cd backend-go
+              CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+                go build -trimpath -ldflags "$LDFLAGS" -o "${ROOT_DIR}/${stage}/bin/inspect-api" ./cmd/api
+              CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+                go build -trimpath -ldflags "$LDFLAGS" -o "${ROOT_DIR}/${stage}/bin/inspect-seed" ./cmd/seed
+            )
+
+            cp -a build/frontend-standalone/. "${stage}/frontend/"
+            cp database/database-init-complete.sql "${stage}/database/"
+            printf '%s\n' "$VERSION" > "${stage}/VERSION"
+            [[ -f LICENSE ]] && cp LICENSE "${stage}/"
+
+            (
+              cd "$OUT_DIR"
+              tar -czf "${name}.tar.gz" "$name"
+              sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256"
+            )
+            rm -rf "$stage"
+            echo "OK ${name}.tar.gz"
+          done
 
       - name: 校验产物完整性
         run: |
           set -euo pipefail
           cd build/release
-          for f in *.tar.gz; do
+          shopt -s nullglob
+          tarballs=(*.tar.gz)
+          if [[ ${#tarballs[@]} -eq 0 ]]; then
+            echo "::error::未找到任何 .tar.gz 构建产物"
+            exit 1
+          fi
+
+          for f in "${tarballs[@]}"; do
             sha256sum -c "${f}.sha256"
-            tar -tzf "$f" | grep -q 'bin/inspect-api' || { echo "::error::${f} 缺少 bin/inspect-api"; exit 1; }
-            tar -tzf "$f" | grep -q 'database/database-init-complete.sql' || { echo "::error::${f} 缺少初始化 SQL"; exit 1; }
+            listing="$(tar -tzf "$f")"
+            for required in \
+              'bin/inspect-api' \
+              'bin/inspect-seed' \
+              'frontend/server.js' \
+              'database/database-init-complete.sql' \
+              'VERSION'; do
+              if ! grep -qE "^([^/]+/)?${required//./\\.}$" <<<"$listing"; then
+                echo "::error::${f} 缺少 ${required}"
+                exit 1
+              fi
+            done
           done
           ls -lh
 
@@ -89,16 +206,24 @@ jobs:
           set -euo pipefail
           notes_file="$(mktemp)"
           cat > "$notes_file" <<NOTES
-          ## 安装
+          ## 首次安装
 
           \`\`\`bash
-          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/refs/tags/${GITHUB_REF_NAME}/scripts/install.sh | sudo INSPECT_REF=${GITHUB_REF_NAME} bash -s -- --domain inspect.example.com
+          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/refs/tags/${GITHUB_REF_NAME}/scripts/inspect-installer.sh | sudo bash -s -- --domain inspect.example.com
+          \`\`\`
+
+          ## 一键升级
+
+          \`\`\`bash
+          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/refs/tags/${GITHUB_REF_NAME}/scripts/inspect-installer.sh | sudo bash
           \`\`\`
 
           ## 产物说明
 
-          附件为 Linux 后端静态二进制（\`bin/inspect-api\`，CGO_ENABLED=0）与数据库初始化 SQL，
-          附 \`.sha256\` 校验和。前端不预编译（客户端 bundle 内联域名），由部署脚本在目标机按实际域名构建。
+          附件为 Linux 全量预编译发布包（\`inspect_${VERSION}_linux_{amd64,arm64}.tar.gz\`）与 \`.sha256\` 校验和，
+          内含后端静态二进制（\`bin/inspect-api\`、\`bin/inspect-seed\`，\`CGO_ENABLED=0\`）、
+          前端 Next.js standalone 运行时产物（\`frontend/\`，运行时自动同源推导 API/WS 地址）、
+          数据库初始化 SQL（\`database/database-init-complete.sql\`）、\`VERSION\` 与 \`LICENSE\`。
           NOTES
           gh release create "${GITHUB_REF_NAME}" \
             --title "v${VERSION}" \

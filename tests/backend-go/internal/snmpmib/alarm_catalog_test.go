@@ -6,7 +6,7 @@ import (
 	"github.com/your-org/inspect-system/backend-go/internal/snmpmib"
 )
 
-// 华为告警知识库由 scripts/mib/extract-huawei-alarms.py 从产品文档生成并嵌入。
+// 华为告警知识库由 scripts/mib/extract-huawei-knowledge.py 从产品文档生成并嵌入。
 // 这里锁定加载、查找与级别推导的契约；条目内容本身以文档为准，不逐条断言。
 
 func loadCatalog(t *testing.T) *snmpmib.AlarmCatalog {

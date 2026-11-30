@@ -29,33 +29,25 @@
 
 ## 生产部署（Ubuntu）
 
-在干净的 Ubuntu Server LTS 上，单条命令完成原生部署（PostgreSQL 16 + Redis + 后端 + 前端 + Nginx）：
+在干净的 Ubuntu Server LTS 上，使用单文件自包含安装器 [`scripts/inspect-installer.sh`](scripts/inspect-installer.sh) 直接拉取 GitHub 预编译 Release，零源码编译完成原生部署（PostgreSQL 16 + Redis + 后端 + 前端 + Nginx）：
 
 ```bash
 # 推荐：先取回脚本审阅再执行
-curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/install.sh -o install.sh
-less install.sh
-sudo bash install.sh --domain inspect.example.com
+curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh -o inspect-installer.sh
+less inspect-installer.sh
+sudo bash inspect-installer.sh --domain inspect.example.com
 ```
 
-生产环境建议锁定版本，避免装到未发布的主干提交。仓库以根目录 `VERSION` 文件作为版本权威源，
-锁定 ref 支持分支、tag 或 commit 短 hash（尚未打 tag 时用 commit 即可）：
+生产环境建议锁定版本，避免装到预期之外的版本。通过 `--version` 指定发布 tag（如 `v1.1.30`），默认拉取 `latest` Release；国内网络默认通过 `https://ghfast.top/` 加速，可通过 `--gh-proxy ''` 直连 GitHub：
 
 ```bash
-# 锁定到某个 tag 或 commit（示例为 v1.1.30 版本提交）
-curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/ac41823/scripts/install.sh \
-  | sudo INSPECT_REF=ac41823 bash -s -- --domain inspect.example.com --yes
+# 锁定到指定 Release 版本并跳过交互确认
+curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.30/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.30 --yes
 ```
 
-| 环境变量 | 默认值 | 说明 |
-|----------|--------|------|
-| `INSPECT_REF` | `main` | 要部署的分支、tag 或 commit |
-| `INSPECT_STAGE_DIR` | `/usr/local/src/inspect` | 源码中转目录 |
-
-- `install.sh` 只做引导（校验系统、拉取源码、移交），部署动作全部由
-  [`scripts/deploy-ubuntu.sh`](scripts/deploy-ubuntu.sh) 执行，其参数（`--steps`、`--from`、
-  `--skip-monitoring`、`--dry-run`、`--yes`）可直接透传。
-- 首次执行前建议加 `--dry-run` 预演，不产生任何变更；CI 等无终端场景必须显式加 `--yes`。
+- `inspect-installer.sh` 为单文件自包含脚本（`--mode auto` 自动识别首次安装或原地升级），常用参数：`--domain`、`--version`、`--gh-proxy`、`--keep-releases`、`--pg-data-disk`、`--skip-firewall`、`--dry-run`、`--yes`。
+- 首次执行前建议加 `--dry-run` 预演，不产生任何变更；CI 或 `curl | bash` 等无终端场景必须显式加 `--yes`。
 - 卸载：`sudo ./scripts/uninstall.sh` 停服务并保留数据库与备份，`--purge-data` 才彻底删除
   （需二次键入 DELETE 确认）。
 - 日志中心会识别设备日志里本系统自己的 SSH 登录记录并默认隐藏，本机 IP 自动探测；
@@ -64,16 +56,14 @@ curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/ac41823/scripts/i
 
 ### 无域名部署（仅 IP）
 
-`--domain` 同样接受 IP，脚本不校验域名格式：
+`--domain` 同样接受 IP：
 
 ```bash
-sudo bash install.sh --domain 192.168.1.100
+sudo bash inspect-installer.sh --domain 192.168.1.100 --yes
 ```
 
 - 必须填客户端实际可达的地址，不能填 `127.0.0.1`。
-- `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` 在**构建期**写入前端产物，服务器换 IP 后只改
-  `.env` 不生效，需重跑 `sudo ./scripts/deploy-ubuntu.sh --domain <新IP> --steps frontend,nginx`。
-  建议为服务器配置静态 IP。
+- 预编译 Release 前端使用相对路径访问同源 `/api/v1`；若服务器更换 IP，需同步更新 `/opt/inspect/config/.env` 中的 `CORS_ORIGINS` / `ALLOWED_HOSTS` 及 Nginx 站点与自签证书 SAN，建议为服务器配置静态 IP。
 
 ### 消除浏览器证书警告
 
@@ -100,27 +90,25 @@ Firefox 使用独立证书库，需在 `设置 → 隐私与安全 → 证书 �
 
 ### 版本升级（已部署环境）
 
-已按 `deploy-ubuntu.sh` 完成部署的机器，使用 [`scripts/upgrade-ubuntu.sh`](scripts/upgrade-ubuntu.sh)
-升级版本并更新代码，目标默认 `main` 最新：
+已部署机器同样使用 [`scripts/inspect-installer.sh`](scripts/inspect-installer.sh) 原地升级（检测到 `/opt/inspect/config/.env` 存在时自动进入升级模式，也可显式 `--mode upgrade`）：
 
 ```bash
-sudo ./scripts/upgrade-ubuntu.sh                     # 升级到 main 最新
-sudo ./scripts/upgrade-ubuntu.sh --version v1.1.30   # 锁定到指定 tag / 分支 / commit
-sudo ./scripts/upgrade-ubuntu.sh --dry-run           # 仅打印将执行的操作，不产生任何变更
-sudo ./scripts/upgrade-ubuntu.sh --force             # 目标与当前一致时仍强制重建
-sudo ./scripts/upgrade-ubuntu.sh --yes               # CI/无终端场景必须显式 --yes
+curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+  | sudo bash -s -- --yes                                # 升级到最新 Release
+sudo bash inspect-installer.sh --version v1.1.30 --yes   # 锁定到指定 Release 版本
+sudo bash inspect-installer.sh --dry-run                 # 仅打印将执行的操作，不产生任何变更
+sudo bash inspect-installer.sh --force --yes             # 目标与当前一致时仍强制重新下载覆盖
+sudo bash inspect-installer.sh --keep-releases 3 --yes   # 升级成功后保留最近 3 个历史版本（默认 2）
 ```
 
-升级流程：探测当前版本 → 拉取目标 ref → 数据库备份 → 更新源码 → 注入版本号构建前后端 →
-原子替换二进制 → 校验后端单元能力（缺 `CAP_NET_RAW` 则写 drop-in 补齐，否则设备探测的 ping 无法执行）→ 重启 → **以 `/health` 返回的 version 是否等于目标版本作为升级成功依据**。
-后端健康检查或版本断言失败时自动回滚旧二进制并恢复服务。
+升级流程：探测当前版本与目标 Release → 下载并校验 sha256 → 升级前 `pg_dump` 备份 → 解压到 `/opt/inspect/releases/<version>` →
+原子切换 `/opt/inspect/current` 软链 → 校验后端 `CAP_NET_RAW` 能力 → 重启服务 → **以 `/health` 返回的 version 是否等于目标版本作为升级成功依据** → 清理过期历史版本。
+后端健康检查或版本断言失败时自动将 `/opt/inspect/current` 软链切回上一版本并恢复服务。
 
-- 版本号权威源为仓库根 `VERSION` 文件：发布新版本时先更新该文件并提交，构建时经 ldflags
-  注入后端 `/health`、经 `NEXT_PUBLIC_APP_VERSION` 注入前端。
+- 版本号权威源为仓库根 `VERSION` 文件：发布新版本时先更新该文件并提交，打 `v*` tag 后由 `.github/workflows/release.yml` 构建双架构预编译 Release 产物（经 ldflags 注入后端 `/health`、经 `NEXT_PUBLIC_APP_VERSION` 注入前端）。
 - 升级前自动执行 `pg_dump` 备份到 `/opt/inspect/backups/postgres/`（`--skip-backup` 可跳过，
   不建议在生产环境使用）；数据库结构变更由后端启动迁移自动完成。
-- 源码更新使用 `git reset --hard`，`/opt/inspect/app/data` 等运行时数据目录不受影响；
-  旧版后端二进制保留于 `/opt/inspect/bin/inspect-api.prev`，确认稳定后可删除。
+- 历史版本目录位于 `/opt/inspect/releases/<version>`，默认保留当前版本及最近 2 个历史版本（可通过 `--keep-releases <N>` 调整）；`/opt/inspect/config`、`/opt/inspect/data` 等配置与运行时数据目录不受影响。
 - 本地开发环境更新代码只需 `git pull` 后重启前后端服务。
 - 设备探测排障：页面上探测结果会直接附带失败原因；后端在 `LOG_LEVEL=debug` 下会记录每次探测的
   ICMP/SNMP 结论与耗时（`/opt/inspect/logs/backend/app.log`），ping 无法执行会以 WARN 浮出。
@@ -227,12 +215,11 @@ REDIS_URL=redis://:dev_redis_2024@127.0.0.1:16380/0
 
 | 脚本 | 用途 |
 |------|------|
-| `install.sh` / `deploy-ubuntu.sh` / `uninstall.sh` | Ubuntu 生产环境安装、部署与卸载（原生，无 Docker） |
-| `upgrade-ubuntu.sh` | Ubuntu 已部署环境的版本升级与代码更新（备份、构建、健康检查、失败自动回滚） |
+| `inspect-installer.sh` / `uninstall.sh` | Ubuntu 生产环境一键安装、原地升级（预编译 Release，失败自动回滚）与卸载（原生，无 Docker） |
 | `prod-start.*` | 生产环境 Docker Compose 启动、停止、状态与日志 |
 | `dev-start.*` / `db-manage.*` | 开发环境启动、数据库管理 |
-| `test.*` / `e2e.*` / `clean-cache.*` | 测试质量校验、Playwright 端到端测试、清理缓存与运行时数据 |
-| `build-release.*` / `build-installer.*` | 构建 Linux 发布产物（静态二进制 + SQL + sha256）与 Windows 安装包 |
+| `test.*` / `clean-cache.*` | 测试质量校验（含 `--scope e2e` / `-Scope e2e` Playwright 端到端测试）、清理缓存与运行时数据 |
+| `build-installer.ps1` | 构建 Windows Inno Setup 安装包（Linux Release 产物由 `.github/workflows/release.yml` 统一构建） |
 
 ## 注意事项
 

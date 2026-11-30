@@ -21,7 +21,7 @@ var (
 )
 
 // AlarmCatalog 是华为 S 系列产品文档「告警节点详细描述」的全量知识库，
-// 由 scripts/mib/extract-huawei-alarms.py 生成为 huawei-alarms.json 并嵌入。
+// 由 scripts/mib/extract-huawei-knowledge.py 生成为 huawei-alarms.json 并嵌入。
 //
 // 它与 Registry.Trap.Overrides 的分工：Overrides 是运维手工钉死的少量覆盖，优先级最高；
 // 本知识库提供文档级的默认判定（级别/设施/名称/含义/绑定变量语义），覆盖不到的再落关键词猜测。

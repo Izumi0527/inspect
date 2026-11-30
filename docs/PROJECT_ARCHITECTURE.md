@@ -55,7 +55,7 @@ flowchart TB
 | 业务服务层 | `backend-go/internal/*` | 设备、监控、巡检、报表、告警、设置、日志等领域逻辑 |
 | 数据访问层 | `backend-go/internal/db`、GORM 模型 | PostgreSQL 连接、迁移、事务、查询和 TimescaleDB 支撑 |
 | 缓存与实时层 | `backend-go/internal/redis`、`backend-go/internal/ws` | Redis 客户端、监控缓存、下载票据、WebSocket 连接与广播 |
-| 外部协议层 | `devices`、`logs`、`snmpmib` | SNMP、Trap、Syslog、设备探测、厂商 OID 注册表、华为告警知识库（`huawei-alarms.json`，由 `scripts/mib/extract-huawei-alarms.py` 从产品文档生成） |
+| 外部协议层 | `devices`、`logs`、`snmpmib` | SNMP、Trap、Syslog、设备探测、厂商 OID 注册表、华为告警知识库（`huawei-alarms.json`，由 `scripts/mib/extract-huawei-knowledge.py` 从产品文档生成） |
 | 运行与部署层 | `docker-compose.*.yml`、`scripts/` | 容器编排、开发启动、数据库管理、缓存清理 |
 
 ## 3. 技术栈

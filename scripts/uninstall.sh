@@ -1,30 +1,32 @@
 #!/usr/bin/env bash
-# 企业级网络设备巡检系统 - Ubuntu 生产环境卸载脚本（对应 deploy-ubuntu.sh）
+# 企业级网络设备巡检系统 - Ubuntu 生产环境卸载脚本（对应 inspect-installer.sh）
 #
 # 用法:
 #   sudo ./scripts/uninstall.sh                    # 卸载应用，保留数据库与备份
 #   sudo ./scripts/uninstall.sh --dry-run          # 预演，不做任何改动
 #   sudo ./scripts/uninstall.sh --purge-data       # 额外删除数据库、凭据、备份、系统用户
-#   sudo ./scripts/uninstall.sh --purge-monitoring # 额外移除 Prometheus/Grafana 服务
 #   sudo ./scripts/uninstall.sh --reset-firewall   # 额外撤销本项目新增的 ufw 规则
 #
 # 安全设计:
-#   1. 默认「可逆卸载」：停服务、删单元、删源码与构建产物，但保留 PostgreSQL 数据、
+#   1. 默认「可逆卸载」：停服务、删单元、删版本目录与软链，但保留 PostgreSQL 数据、
 #      /opt/inspect/config（含 credentials.txt）与 /opt/inspect/backups。
 #   2. 破坏性操作需双重确认：既要显式传 --purge-data，又要手工键入 DELETE（--yes 可跳过）。
-#   3. 绝不自动卸载 postgresql / redis / nginx / node / go 等共享软件包，它们可能被其他服务使用；
+#   3. 绝不自动卸载 postgresql / redis / nginx / node 等共享软件包，它们可能被其他服务使用；
 #      仅移除本项目写入的配置块与单元文件，最后打印残留清单供人工决策。
 #   4. 绝不自动修改 /etc/fstab 的 pgdata 挂载项，也绝不格式化或卸载数据盘。
 #   5. 全流程幂等：资源不存在时静默跳过，可重复执行。
 
 set -euo pipefail
 
-APP_USER="inspect"
-APP_ROOT="/opt/inspect"
-APP_SRC="$APP_ROOT/app"
-APP_BIN="$APP_ROOT/bin"
-APP_CONF="$APP_ROOT/config"
-APP_LOGS="$APP_ROOT/logs"
+APP_USER="${APP_USER:-inspect}"
+APP_ROOT="${APP_ROOT:-/opt/inspect}"
+APP_RELEASES="${APP_RELEASES:-$APP_ROOT/releases}"
+APP_CURRENT="${APP_CURRENT:-$APP_ROOT/current}"
+APP_SRC="${APP_SRC:-$APP_ROOT/app}"
+APP_BIN="${APP_BIN:-$APP_ROOT/bin}"
+APP_CONF="${APP_CONF:-$APP_ROOT/config}"
+APP_LOGS="${APP_LOGS:-$APP_ROOT/logs}"
+
 STAGE_DIR="/usr/local/src/inspect"
 
 DB_NAME="inspect_system"
@@ -33,29 +35,54 @@ DB_ROLE="inspect_user"
 DRY_RUN=false
 ASSUME_YES=false
 PURGE_DATA=false
-PURGE_MONITORING=false
 RESET_FIREWALL=false
 HELP=false
 
 # ==========================================
-# 输出与执行 helper（与 deploy-ubuntu.sh 保持一致）
+# 输出与防 SIGTTIN 安全确认 helper（自包含）
 # ==========================================
 color() {
-    local code="$1"; shift
-    if [[ -t 1 ]]; then printf '\033[%sm%s\033[0m\n' "$code" "$*"; else printf '%s\n' "$*"; fi
+    local code="$1"
+    shift
+    if [[ -t 1 ]]; then
+        printf '\033[%sm%s\033[0m\n' "$code" "$*"
+    else
+        printf '%s\n' "$*"
+    fi
 }
+
 info()    { color "36" "$*"; }
 success() { color "32" "✅ $*"; }
 warn()    { color "33" "⚠️  $*"; }
 error()   { color "31" "❌ $*"; }
 dim()     { color "90" "$*"; }
-die()     { error "$*"; exit 1; }
+
+die() {
+    error "$*"
+    exit 1
+}
 
 step_banner() {
     echo
-    color "35" "==========================================================="
+    color "35" "═══════════════════════════════════════════════════════════"
     color "35" "  $*"
-    color "35" "==========================================================="
+    color "35" "═══════════════════════════════════════════════════════════"
+}
+
+confirm() {
+    [[ "${ASSUME_YES:-false}" == true ]] && return 0
+    [[ "${DRY_RUN:-false}" == true ]] && return 0
+    local prompt="$1" reply
+
+    if [[ ! -t 0 ]] \
+        || [[ "$(ps -o stat= -p $$ 2>/dev/null)" != *+* ]]; then
+        error "需要交互确认，但当前 stdin 不可交互: ${prompt}"
+        error "  请追加 --yes 显式确认，或改在交互式终端中执行"
+        return 1
+    fi
+
+    read -r -p "$prompt [y/N] " reply
+    [[ "$reply" =~ ^[Yy]$ ]]
 }
 
 run() {
@@ -68,18 +95,15 @@ run_sh() {
     bash -c "$*"
 }
 
-confirm() {
-    [[ "$ASSUME_YES" == true ]] && return 0
-    [[ "$DRY_RUN" == true ]] && return 0
-    local prompt="$1" reply
-    read -r -p "$prompt [y/N] " reply
-    [[ "$reply" =~ ^[Yy]$ ]]
-}
-
 # 破坏性操作的第二道闸：要求键入字面量 DELETE
 confirm_destructive() {
     [[ "$ASSUME_YES" == true ]] && return 0
     [[ "$DRY_RUN" == true ]] && return 0
+    if [[ ! -t 0 ]] \
+        || [[ "$(ps -o stat= -p $$ 2>/dev/null)" != *+* ]]; then
+        error "需要键入 DELETE 二次确认，但当前 stdin 不可交互；请追加 --yes 显式确认"
+        return 1
+    fi
     local reply
     warn "此操作不可恢复。请键入 DELETE 确认，其他任何输入均视为取消。"
     read -r -p "> " reply
@@ -96,7 +120,6 @@ usage() {
   --purge-data         删除 PostgreSQL 数据库与角色、/opt/inspect 全部内容
                        （含 config/credentials.txt 与 backups/）以及 inspect 系统用户
                        不可恢复，需二次键入 DELETE 确认
-  --purge-monitoring   停用并移除 Prometheus / node_exporter / Grafana 服务与数据目录
   --reset-firewall     撤销本项目新增的 ufw 规则（5514/tcp、5514/udp、162/udp）
                        不会改动 22 / 80 / 443
   --yes, -y            跳过所有交互确认（含 DELETE 二次确认）
@@ -105,12 +128,12 @@ usage() {
 
 默认行为（不带任何 purge 选项）:
   停止并移除 inspect-backend / inspect-frontend 服务、Nginx 站点与自签证书、
-  logrotate / sysctl / apt 重试配置、Redis 配置块、备份 cron，删除源码与构建产物；
-  保留数据库、/opt/inspect/config、/opt/inspect/backups 与中转目录
-  /usr/local/src/inspect（本脚本自身所在处，保证可重复执行）。
+  logrotate / sysctl / apt 重试配置、Redis 配置块、备份 cron，删除版本目录
+  /opt/inspect/releases、软链 /opt/inspect/current 及旧版源码目录；
+  保留数据库、/opt/inspect/config 与 /opt/inspect/backups。
 
 始终不会自动执行:
-  卸载 postgresql / redis / nginx / nodejs / go 等共享软件包；
+  卸载 postgresql / redis / nginx / nodejs 等共享软件包；
   修改 /etc/fstab；卸载或格式化 pgdata 数据盘。
 USAGE
 }
@@ -119,7 +142,6 @@ parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --purge-data)       PURGE_DATA=true; shift ;;
-            --purge-monitoring) PURGE_MONITORING=true; shift ;;
             --reset-firewall)   RESET_FIREWALL=true; shift ;;
             --dry-run)          DRY_RUN=true; shift ;;
             --yes|-y)           ASSUME_YES=true; shift ;;
@@ -160,7 +182,7 @@ remove_managed_block() {
 }
 
 stop_services() {
-    step_banner "步骤 1/7  停止并移除应用服务"
+    step_banner "步骤 1/6  停止并移除应用服务"
     remove_unit inspect-frontend.service
     remove_unit inspect-backend.service
     run systemctl daemon-reload
@@ -169,7 +191,7 @@ stop_services() {
 }
 
 remove_nginx() {
-    step_banner "步骤 2/7  移除 Nginx 站点与自签证书"
+    step_banner "步骤 2/6  移除 Nginx 站点与自签证书"
     if ! command -v nginx >/dev/null 2>&1; then
         dim "  未安装 Nginx，跳过"
         return 0
@@ -183,8 +205,6 @@ remove_nginx() {
         run rm -f /etc/nginx/sites-available/inspect
     fi
     local f
-    # 含 .bak.<时间戳>：重新签发 SAN 证书时会留下旧证书副本，一并清理。
-    # glob 无匹配时 bash 保留字面量，下方 -f 判断会跳过，无需 nullglob。
     for f in /etc/nginx/ssl/inspect.crt /etc/nginx/ssl/inspect.key \
              /etc/nginx/ssl/inspect.crt.bak.* /etc/nginx/ssl/inspect.key.bak.*; do
         if [[ -f "$f" ]]; then
@@ -193,7 +213,6 @@ remove_nginx() {
         fi
     done
 
-    # 仅在配置校验通过时才 reload，避免把 Nginx 整体搞挂
     if [[ "$DRY_RUN" == true ]]; then
         dim "[dry-run] nginx -t && systemctl reload nginx"
     elif nginx -t >/dev/null 2>&1; then
@@ -209,7 +228,7 @@ remove_nginx() {
 }
 
 remove_ops_config() {
-    step_banner "步骤 3/7  移除运维配置（cron / logrotate / sysctl / redis）"
+    step_banner "步骤 3/6  移除运维配置（cron / logrotate / sysctl / redis）"
 
     if id "$APP_USER" >/dev/null 2>&1; then
         if crontab -u "$APP_USER" -l 2>/dev/null | grep -qF 'backup-db.sh'; then
@@ -223,7 +242,7 @@ remove_ops_config() {
         run rm -f /etc/logrotate.d/inspect
     fi
 
-    # deploy-ubuntu.sh 步骤 1 写入的 apt 重试配置（整文件由本项目创建，直接删除）
+    # inspect-installer.sh 步骤 1 写入的 apt 重试配置（整文件由本项目创建，直接删除）
     if [[ -f /etc/apt/apt.conf.d/99-inspect-retries ]]; then
         info "  删除 /etc/apt/apt.conf.d/99-inspect-retries"
         run rm -f /etc/apt/apt.conf.d/99-inspect-retries
@@ -247,21 +266,24 @@ remove_ops_config() {
 }
 
 remove_app_files() {
-    step_banner "步骤 4/7  删除源码与构建产物"
+    step_banner "步骤 4/6  删除版本目录、软链与旧版源码产物"
+
+    if [[ -L "$APP_CURRENT" || -e "$APP_CURRENT" ]]; then
+        info "  删除软链 $APP_CURRENT"
+        run rm -f "$APP_CURRENT"
+    fi
 
     local d
-    for d in "$APP_SRC" "$APP_BIN" "$APP_LOGS" "$APP_ROOT/data"; do
+    for d in "$APP_RELEASES" "$APP_SRC" "$APP_BIN" "$APP_LOGS" "$APP_ROOT/data"; do
         if [[ -e "$d" ]]; then
             info "  删除 $d"
             run rm -rf "$d"
         fi
     done
 
-    # 中转目录刻意保留：本脚本自身就在其中（install.sh 克隆到此处），删掉它等于在执行过程中
-    # 删除自己——bash 惰性读取脚本文件，可能导致执行截断；且用户随后无法再次运行卸载
-    # （例如先默认卸载、稍后再 --purge-data），只能重新下载。它仅占数十 MB，交由人工决定。
+    # 兼容旧版源码安装残留的中转目录：由人工决定是否清理
     if [[ -d "$STAGE_DIR" ]]; then
-        warn "已保留一键安装中转目录: ${STAGE_DIR}（含本卸载脚本；确认无需重跑后可手工 rm -rf 该目录）"
+        warn "检测到旧版安装中转目录: ${STAGE_DIR}（确认无需使用后可手工 rm -rf 该目录）"
     fi
 
     if [[ "$PURGE_DATA" != true ]]; then
@@ -271,43 +293,8 @@ remove_app_files() {
     success "应用文件已删除"
 }
 
-remove_monitoring() {
-    step_banner "步骤 5/7  移除监控组件"
-    if [[ "$PURGE_MONITORING" != true ]]; then
-        dim "  未指定 --purge-monitoring，跳过（Prometheus / Grafana 保持原状）"
-        return 0
-    fi
-
-    remove_unit prometheus.service
-    local u
-    for u in prometheus-node-exporter.service grafana-server.service; do
-        if systemctl is-enabled --quiet "$u" 2>/dev/null || systemctl is-active --quiet "$u" 2>/dev/null; then
-            info "  停用 $u"
-            run_sh "systemctl disable --now '$u' >/dev/null 2>&1 || true"
-        fi
-    done
-    run systemctl daemon-reload
-
-    local d
-    for d in /etc/prometheus /var/lib/prometheus; do
-        if [[ -e "$d" ]]; then
-            info "  删除 $d"
-            run rm -rf "$d"
-        fi
-    done
-    if id prometheus >/dev/null 2>&1; then
-        info "  删除 prometheus 系统用户"
-        run_sh "userdel prometheus 2>/dev/null || echo '删除 prometheus 用户失败，请手工检查' >&2"
-    fi
-
-    warn "apt 包 prometheus-node-exporter / grafana 与 apt 源未卸载，如需彻底移除："
-    dim "    apt-get purge -y prometheus-node-exporter grafana"
-    dim "    rm -f /etc/apt/sources.list.d/grafana.list /etc/apt/keyrings/grafana.gpg"
-    success "监控组件已移除"
-}
-
 reset_firewall() {
-    step_banner "步骤 6/7  撤销防火墙规则"
+    step_banner "步骤 5/6  撤销防火墙规则"
     if [[ "$RESET_FIREWALL" != true ]]; then
         dim "  未指定 --reset-firewall，跳过"
         return 0
@@ -316,7 +303,6 @@ reset_firewall() {
         dim "  未安装 ufw，跳过"
         return 0
     fi
-    # 只撤本项目新增的应用端口，绝不触碰 22 / 80 / 443
     local rule
     for rule in '5514/tcp' '5514/udp' '162/udp'; do
         info "  删除 ufw 规则 $rule"
@@ -326,7 +312,7 @@ reset_firewall() {
 }
 
 purge_data() {
-    step_banner "步骤 7/7  删除数据（数据库 / 凭据 / 备份 / 系统用户）"
+    step_banner "步骤 6/6  删除数据（数据库 / 凭据 / 备份 / 系统用户）"
     if [[ "$PURGE_DATA" != true ]]; then
         dim "  未指定 --purge-data，跳过"
         info "如需彻底删除数据，重新执行并追加 --purge-data"
@@ -374,11 +360,7 @@ print_residue() {
   软件包    postgresql-16 / timescaledb / redis-server / nginx / nodejs / ufw
             如确认无其他用途:  apt-get purge -y <包名> && apt-get autoremove -y
 
-  Go 工具链 /usr/local/go 与 /etc/profile.d/go.sh
-            如确认无其他用途:  rm -rf /usr/local/go /etc/profile.d/go.sh
-
   apt 源    /etc/apt/sources.list.d/timescaledb.list
-            （--purge-monitoring 还会提示 grafana.list）
 
   数据盘    /etc/fstab 中的 LABEL=pgdata /var/lib/postgresql 挂载项
             本脚本绝不修改 fstab、不卸载也不格式化该磁盘；
@@ -386,8 +368,8 @@ print_residue() {
 
   时间同步  chrony（系统级服务，未改动）
 
-  中转目录  /usr/local/src/inspect（install.sh 克隆的源码，含本卸载脚本自身）
-            确认不再需要重跑卸载后:  rm -rf /usr/local/src/inspect
+  旧版残留  若机器曾使用旧版源码部署，可能存在 /usr/local/go、/etc/profile.d/go.sh
+            及 /usr/local/src/inspect，确认无用后可手工清理。
 RESIDUE
 }
 
@@ -400,7 +382,6 @@ main() {
     step_banner "巡检系统卸载"
     if [[ "$DRY_RUN" == true ]]; then info "模式:        预演（不做任何改动）"; else info "模式:        实际执行"; fi
     if [[ "$PURGE_DATA" == true ]]; then info "删除数据:    是（数据库 + 凭据 + 备份 + 用户）"; else info "删除数据:    否（保留数据库、config、backups）"; fi
-    if [[ "$PURGE_MONITORING" == true ]]; then info "移除监控:    是"; else info "移除监控:    否"; fi
     if [[ "$RESET_FIREWALL" == true ]]; then info "撤销防火墙:  是（仅 5514、162）"; else info "撤销防火墙:  否"; fi
 
     confirm "确认开始卸载？" || die "用户取消"
@@ -409,7 +390,6 @@ main() {
     remove_nginx
     remove_ops_config
     remove_app_files
-    remove_monitoring
     reset_firewall
     purge_data
     print_residue

@@ -67,6 +67,7 @@ type OutgoingMessage = {
 }
 
 const DEFAULT_WS_ORIGIN = 'ws://127.0.0.1:9000'
+const SAME_ORIGIN_SENTINEL = 'same-origin'
 
 const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, '')
 
@@ -90,6 +91,30 @@ const normalizeWsOrigin = (value: string): string => {
   }
 
   return normalized || DEFAULT_WS_ORIGIN
+}
+
+/**
+ * 获取 WebSocket Origin（不包含 /api/v1/ws）。
+ * - 显式配置了非空且非 `'same-origin'` 的 `NEXT_PUBLIC_WS_URL` 时归一化返回
+ * - 未配置、为空或为 `'same-origin'` 时：
+ *   - 浏览器环境且（值为 `'same-origin'` 或 `NODE_ENV === 'production'`）按 `window.location` 推导 `ws:` / `wss:`
+ *   - 否则回退 `DEFAULT_WS_ORIGIN`
+ */
+export const getWebSocketOrigin = (): string => {
+  const raw = String(process.env.NEXT_PUBLIC_WS_URL ?? '').trim()
+  const isSameOrigin = raw.toLowerCase() === SAME_ORIGIN_SENTINEL
+
+  if (raw && !isSameOrigin) {
+    return normalizeWsOrigin(raw)
+  }
+
+  const hasBrowserHost = typeof window !== 'undefined' && Boolean(window.location?.host)
+  if (hasBrowserHost && (isSameOrigin || process.env.NODE_ENV === 'production')) {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    return `${protocol}//${window.location.host}`
+  }
+
+  return DEFAULT_WS_ORIGIN
 }
 
 // WebSocket管理器类
@@ -128,10 +153,9 @@ class WebSocketManager {
 
   // 获取WebSocket服务器地址
   private getWebSocketUrl(userId?: string): string {
-    const wsUrl = process.env.NEXT_PUBLIC_WS_URL || DEFAULT_WS_ORIGIN
-    const normalized = normalizeWsOrigin(wsUrl)
+    const origin = getWebSocketOrigin()
     const resolvedUserId = (userId ?? this.lastUserId ?? '').trim() || '0'
-    return `${normalized}${API_PREFIX}/ws/${resolvedUserId}`
+    return `${origin}${API_PREFIX}/ws/${resolvedUserId}`
   }
 
   // 连接到WebSocket服务器

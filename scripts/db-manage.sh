@@ -2,7 +2,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+PROJECT_ROOT="$(resolve_project_root "$SCRIPT_DIR")"
 DATABASE_DIR="$PROJECT_ROOT/database"
 INIT_COMPLETE_FILE="$DATABASE_DIR/database-init-complete.sql"
 
@@ -149,15 +151,10 @@ parse_args() {
 }
 
 compose_cmd() {
-    if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-        docker compose "$@"
-        return
+    if ! detect_compose_cmd; then
+        die "未找到 docker compose 或 docker-compose"
     fi
-    if command -v docker-compose >/dev/null 2>&1; then
-        docker-compose "$@"
-        return
-    fi
-    die "未找到 docker compose 或 docker-compose"
+    "${COMPOSE_CMD[@]}" "$@"
 }
 
 get_compose_file() {
@@ -357,25 +354,16 @@ verify_database_consolidation() {
 }
 
 load_env_file() {
-    local env_file="$PROJECT_ROOT/.env"
-    if [[ ! -f "$env_file" ]]; then
-        env_file="$PROJECT_ROOT/.env.development"
-    fi
-    [[ -f "$env_file" ]] || return 0
+    local env_file
+    env_file="$(resolve_env_file "$PROJECT_ROOT" ".env" ".env.development" || true)"
+    [[ -n "$env_file" ]] || return 0
 
     info "[信息] 读取环境文件: $env_file"
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%$'\r'}"
-        [[ "$line" =~ ^[[:space:]]*# ]] && continue
-        [[ "$line" == *=* ]] || continue
-        case "$line" in
-            DB_HOST=*) DB_HOST="${line#DB_HOST=}" ;;
-            DB_PORT=*) DB_PORT="${line#DB_PORT=}" ;;
-            DB_NAME=*) DB_NAME="${line#DB_NAME=}" ;;
-            DB_USER=*) DB_USER="${line#DB_USER=}" ;;
-            DB_PASSWORD=*) DB_PASSWORD="${line#DB_PASSWORD=}" ;;
-        esac
-    done <"$env_file"
+    DB_HOST="$(dotenv_value "$env_file" "DB_HOST" "$DB_HOST")"
+    DB_PORT="$(dotenv_value "$env_file" "DB_PORT" "$DB_PORT")"
+    DB_NAME="$(dotenv_value "$env_file" "DB_NAME" "$DB_NAME")"
+    DB_USER="$(dotenv_value "$env_file" "DB_USER" "$DB_USER")"
+    DB_PASSWORD="$(dotenv_value "$env_file" "DB_PASSWORD" "$DB_PASSWORD")"
 }
 
 get_database_connection() {
@@ -481,11 +469,9 @@ seed_admin_user() {
     local backend_path="$PROJECT_ROOT/backend-go"
     [[ -d "$backend_path" ]] || die "未找到后端目录: $backend_path"
 
-    local env_file="$PROJECT_ROOT/.env"
-    if [[ ! -f "$env_file" ]]; then
-        env_file="$PROJECT_ROOT/.env.development"
-    fi
-    if [[ -f "$env_file" ]]; then
+    local env_file
+    env_file="$(resolve_env_file "$PROJECT_ROOT" ".env" ".env.development" || true)"
+    if [[ -n "$env_file" ]]; then
         export ENV_FILE="$env_file"
         muted "使用环境文件: $env_file"
     else
@@ -542,24 +528,6 @@ show_service_logs() {
     else
         compose_cmd -f "$compose_file" logs --tail=50 "${services[@]}"
     fi
-}
-
-get_host_port() {
-    local container="$1"
-    local container_port="$2"
-    local env_name="$3"
-    local default_port="$4"
-    local mapping
-    mapping="$(docker port "$container" "${container_port}/tcp" 2>/dev/null | head -n 1 || true)"
-    if [[ "$mapping" =~ :([0-9]+)$ ]]; then
-        printf '%s\n' "${BASH_REMATCH[1]}"
-        return
-    fi
-    if [[ -n "${!env_name:-}" ]]; then
-        printf '%s\n' "${!env_name}"
-        return
-    fi
-    printf '%s\n' "$default_port"
 }
 
 show_service_info() {

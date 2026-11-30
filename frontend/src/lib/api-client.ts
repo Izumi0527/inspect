@@ -66,6 +66,7 @@ const buildSearchParams = (params: QueryParams): URLSearchParams => {
 // API 配置
 const DEFAULT_API_ORIGIN = 'http://127.0.0.1:9000'
 export const API_PREFIX = '/api/v1'
+const SAME_ORIGIN_SENTINEL = 'same-origin'
 
 const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, '')
 
@@ -85,11 +86,25 @@ const normalizeApiOrigin = (value: string): string => {
 
 /**
  * 获取后端 API Origin（不包含 /api/v1）。
- * - 兼容 `NEXT_PUBLIC_API_URL=http(s)://host` 与 `NEXT_PUBLIC_API_URL=http(s)://host/api/v1`
+ * - 显式配置了非空且非 `'same-origin'` 的 `NEXT_PUBLIC_API_URL` 时直接归一化返回（兼容 `http(s)://host/api/v1`）
+ * - 未配置、为空字符串或为 `'same-origin'` 时：
+ *   - 浏览器环境且（值为 `'same-origin'` 或 `NODE_ENV === 'production'`）返回 `window.location.origin`
+ *   - 否则（非 production 本地开发或 SSR/Node 环境）回退 `DEFAULT_API_ORIGIN`
  */
 export const getApiOrigin = (): string => {
-  const raw = process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_ORIGIN
-  return normalizeApiOrigin(raw)
+  const raw = String(process.env.NEXT_PUBLIC_API_URL ?? '').trim()
+  const isSameOrigin = raw.toLowerCase() === SAME_ORIGIN_SENTINEL
+
+  if (raw && !isSameOrigin) {
+    return normalizeApiOrigin(raw)
+  }
+
+  const hasBrowserOrigin = typeof window !== 'undefined' && Boolean(window.location?.origin)
+  if (hasBrowserOrigin && (isSameOrigin || process.env.NODE_ENV === 'production')) {
+    return stripTrailingSlashes(window.location.origin)
+  }
+
+  return DEFAULT_API_ORIGIN
 }
 
 /** 获取后端 API BaseUrl（包含 /api/v1）。 */
@@ -293,13 +308,11 @@ export async function authorizedDownload(url: string, init: RequestInit = {}): P
 
 // HTTP请求客户端类
 class HttpClient {
-  private baseURL: string
   private defaultHeaders: HeadersInit
   // 单飞锁：并发请求同时遇 401 时共享同一次 refresh，避免重复刷新与竞态。
   private refreshPromise: Promise<boolean> | null = null
 
   constructor() {
-    this.baseURL = getApiBaseUrl()
     this.defaultHeaders = {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
@@ -429,7 +442,7 @@ class HttpClient {
     } = config
 
     const endpointWithParams = appendQuery(endpoint, params)
-    const url = `${this.baseURL}${endpointWithParams}`
+    const url = `${getApiBaseUrl()}${endpointWithParams}`
     const resolvedRetry = typeof retry === 'number'
       ? retry
       : (method === 'GET' || method === 'HEAD' ? 3 : 0)
@@ -530,7 +543,7 @@ class HttpClient {
       if (csrf) {
         headers.set('X-CSRF-Token', csrf)
       }
-      const response = await fetch(`${this.baseURL}/auth/refresh`, {
+      const response = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
         method: 'POST',
         headers,
         credentials: 'include',

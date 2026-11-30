@@ -31,6 +31,9 @@
 .PARAMETER SkipTests
     Setup 模式下跳过测试验证
 
+.PARAMETER Help
+    显示帮助信息
+
 .EXAMPLE
     .\scripts\dev-start.ps1
     启动所有开发服务
@@ -71,15 +74,56 @@ param(
 
     [switch]$SkipDatabase,
 
-    [switch]$SkipTests
+    [switch]$SkipTests,
+
+    [switch]$Help
 )
 
 # 设置错误处理
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
-$Script:ProjectRoot = Split-Path -Parent $PSScriptRoot
-if ([string]::IsNullOrWhiteSpace($Script:ProjectRoot)) {
-    $Script:ProjectRoot = (Get-Location).Path
+$Script:ScriptRoot = $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Script:ScriptRoot) -and $MyInvocation.MyCommand.Path) {
+    $Script:ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+}
+if ([string]::IsNullOrWhiteSpace($Script:ScriptRoot)) {
+    $candidateScriptsDir = Join-Path (Get-Location).Path "scripts"
+    if (Test-Path -LiteralPath (Join-Path $candidateScriptsDir "lib\common.ps1")) {
+        $Script:ScriptRoot = $candidateScriptsDir
+    } else {
+        $Script:ScriptRoot = (Get-Location).Path
+    }
+}
+. (Join-Path $Script:ScriptRoot 'lib\common.ps1')
+$Script:ProjectRoot = Resolve-ProjectRoot -ScriptRoot $Script:ScriptRoot
+
+function Show-Help {
+    Write-Host @"
+开发环境快速启动脚本（PowerShell 版）
+
+用法:
+  .\scripts\dev-start.ps1 [选项]
+
+选项:
+  -Services <database|backend|frontend|all>
+                                 指定要启动的服务，默认 all
+  -Wait <seconds>                启动后等待服务就绪的时间，默认 10
+  -SkipHealthCheck               跳过健康检查
+  -Diagnose                      仅执行开发环境诊断（不启动任何服务）
+  -Setup                         执行开发环境初始化
+  -SkipPrerequisites             Setup 模式下跳过前置条件检查
+  -SkipDatabase                  Setup 模式下跳过数据库环境设置
+  -SkipTests                     Setup 模式下跳过测试验证
+  -Verbose                       输出更详细的诊断信息
+  -Help                          显示帮助
+
+示例:
+  .\scripts\dev-start.ps1
+  .\scripts\dev-start.ps1 -Services database
+  .\scripts\dev-start.ps1 -Wait 30
+  .\scripts\dev-start.ps1 -Setup -SkipTests
+  .\scripts\dev-start.ps1 -Diagnose -Verbose
+"@
 }
 
 # 颜色输出函数
@@ -137,6 +181,67 @@ function Write-StatusLine {
     }
 }
 
+# 委托调用同目录子脚本，在独立 PowerShell 进程中执行以避免作用域/退出码互相污染
+function Invoke-ChildScript {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ScriptPath,
+
+        [string[]]$Arguments = @(),
+
+        [Parameter(Mandatory = $true)]
+        [string]$Description,
+
+        [switch]$IgnoreErrors
+    )
+
+    if (-not (Test-Path -LiteralPath $ScriptPath)) {
+        $missingMsg = "未找到脚本文件: $ScriptPath"
+        if ($IgnoreErrors) {
+            Write-ColorOutput "⚠️ $Description 失败: $missingMsg" "Yellow"
+            return $false
+        }
+        throw $missingMsg
+    }
+
+    $psExe = $null
+    try {
+        $psExe = (Get-Process -Id $PID -ErrorAction Stop).Path
+    } catch { }
+    if ([string]::IsNullOrWhiteSpace($psExe)) {
+        $cmd = Get-Command "pwsh" -ErrorAction SilentlyContinue
+        if (-not $cmd) { $cmd = Get-Command "powershell" -ErrorAction SilentlyContinue }
+        if ($cmd) { $psExe = $cmd.Source }
+    }
+    if ([string]::IsNullOrWhiteSpace($psExe)) {
+        throw "未找到 PowerShell 可执行文件以调用 $ScriptPath"
+    }
+
+    $invokeArgs = @("-NoProfile")
+    if ($PSVersionTable.PSEdition -ne "Core" -or $IsWindows) {
+        $invokeArgs += @("-ExecutionPolicy", "Bypass")
+    }
+    $invokeArgs += @("-File", $ScriptPath) + $Arguments
+
+    Write-ColorOutput "🔄 $Description..." "Cyan"
+    try {
+        & $psExe @invokeArgs
+        if ($LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) {
+            Write-ColorOutput "✅ $Description 完成" "Green"
+            return $true
+        }
+        throw "脚本执行失败，退出代码: $LASTEXITCODE"
+    }
+    catch {
+        if ($IgnoreErrors) {
+            Write-ColorOutput "⚠️ $Description 失败: $($_.Exception.Message)" "Yellow"
+            return $false
+        }
+        Write-ColorOutput "❌ $Description 失败: $($_.Exception.Message)" "Red"
+        throw
+    }
+}
+
 # 执行命令函数
 function Invoke-CommandSafely {
     param(
@@ -182,68 +287,17 @@ function Invoke-CommandSafely {
     }
 }
 
-# 读取 .env 风格配置项（仅支持 KEY=VALUE 的简单场景，足够覆盖开发脚本需求）
-function Get-DotEnvValue {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$FilePath,
-
-        [Parameter(Mandatory = $true)]
-        [string]$Key,
-
-        [string]$DefaultValue = ""
-    )
-
-    if (-not (Test-Path -LiteralPath $FilePath)) {
-        return $DefaultValue
-    }
-
-    try {
-        foreach ($line in Get-Content -LiteralPath $FilePath) {
-            $trimmed = $line.Trim()
-            if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith("#")) {
-                continue
-            }
-
-            $parts = $trimmed -split "=", 2
-            if ($parts.Count -ne 2) {
-                continue
-            }
-
-            $name = $parts[0].Trim()
-            if ($name -ne $Key) {
-                continue
-            }
-
-            $value = $parts[1].Trim()
-            if ($value.Length -ge 2) {
-                $quote = $value.Substring(0, 1)
-                if (($quote -eq '"' -or $quote -eq "'") -and $value.EndsWith($quote)) {
-                    $value = $value.Substring(1, $value.Length - 2)
-                }
-            }
-
-            return $value
-        }
-    }
-    catch {
-        return $DefaultValue
-    }
-
-    return $DefaultValue
-}
-
 function Get-BackendDevConfig {
     param(
         [switch]$AllowMissingPort
     )
 
-    $projectRoot = (Get-Location).Path
+    $projectRoot = $Script:ProjectRoot
     $envFilePath = Join-Path $projectRoot ".env.development"
 
     $serverHost = [System.Environment]::GetEnvironmentVariable("SERVER_HOST")
     if ([string]::IsNullOrWhiteSpace($serverHost)) {
-        $serverHost = Get-DotEnvValue -FilePath $envFilePath -Key "SERVER_HOST" -DefaultValue "127.0.0.1"
+        $serverHost = Get-DotEnvValue -Path $envFilePath -Key "SERVER_HOST" -Default "127.0.0.1"
     }
 
     $publicHost = $serverHost
@@ -253,7 +307,7 @@ function Get-BackendDevConfig {
 
     $serverPortRaw = [System.Environment]::GetEnvironmentVariable("SERVER_PORT")
     if ([string]::IsNullOrWhiteSpace($serverPortRaw)) {
-        $serverPortRaw = Get-DotEnvValue -FilePath $envFilePath -Key "SERVER_PORT"
+        $serverPortRaw = Get-DotEnvValue -Path $envFilePath -Key "SERVER_PORT"
     }
 
     $serverPort = 0
@@ -267,7 +321,7 @@ function Get-BackendDevConfig {
 
     $apiUrl = [System.Environment]::GetEnvironmentVariable("NEXT_PUBLIC_API_URL")
     if ([string]::IsNullOrWhiteSpace($apiUrl)) {
-        $apiUrl = Get-DotEnvValue -FilePath $envFilePath -Key "NEXT_PUBLIC_API_URL"
+        $apiUrl = Get-DotEnvValue -Path $envFilePath -Key "NEXT_PUBLIC_API_URL"
     }
     if ([string]::IsNullOrWhiteSpace($apiUrl) -and $serverPort -gt 0) {
         $apiUrl = "http://$publicHost`:$serverPort"
@@ -275,7 +329,7 @@ function Get-BackendDevConfig {
 
     $wsUrl = [System.Environment]::GetEnvironmentVariable("NEXT_PUBLIC_WS_URL")
     if ([string]::IsNullOrWhiteSpace($wsUrl)) {
-        $wsUrl = Get-DotEnvValue -FilePath $envFilePath -Key "NEXT_PUBLIC_WS_URL"
+        $wsUrl = Get-DotEnvValue -Path $envFilePath -Key "NEXT_PUBLIC_WS_URL"
     }
     if ([string]::IsNullOrWhiteSpace($wsUrl) -and $serverPort -gt 0) {
         $wsUrl = "ws://$publicHost`:$serverPort"
@@ -306,7 +360,6 @@ function Test-SetupPrerequisites {
     $prerequisites = @(
         @{ Command = "git"; Name = "Git 版本控制" },
         @{ Command = "docker"; Name = "Docker 容器" },
-        @{ Command = "docker-compose"; Name = "Docker Compose" },
         @{ Command = "node"; Name = "Node.js 运行时" },
         @{ Command = "pnpm"; Name = "pnpm 包管理器" },
         @{ Command = "go"; Name = "Go 运行时" }
@@ -322,6 +375,14 @@ function Test-SetupPrerequisites {
             Write-ColorOutput "❌ $($prereq.Name) 未安装" "Red"
             $allOk = $false
         }
+    }
+
+    $composeInfo = Get-DockerComposeCommand
+    if ($composeInfo.Available) {
+        Write-ColorOutput "✅ Docker Compose 已安装" "Green"
+    } else {
+        Write-ColorOutput "❌ Docker Compose 未安装" "Red"
+        $allOk = $false
     }
 
     if (-not $allOk) {
@@ -384,17 +445,12 @@ NEXT_PUBLIC_ENV=development
 function Initialize-DatabaseEnvironment {
     Write-ColorOutput "`n🗄️ 设置数据库环境..." "Blue"
 
-    $composeFile = if (Test-Path "docker-compose.db.yml") { "docker-compose.db.yml" } else { "docker-compose.dev.yml" }
-    if (-not (Test-Path $composeFile)) {
-        throw "未找到数据库 Docker Compose 配置文件"
-    }
+    $dbManageScript = Join-Path $Script:ScriptRoot "db-manage.ps1"
+    Invoke-ChildScript -ScriptPath $dbManageScript -Arguments @("start", "-Service", "all") -Description "委托 db-manage.ps1 启动数据库服务" | Out-Null
 
-    Invoke-CommandSafely "docker-compose -f $composeFile pull" "拉取数据库镜像"
-    Invoke-CommandSafely "docker-compose -f $composeFile up -d" "启动数据库服务"
-
-    Write-ColorOutput "⏳ 等待数据库服务启动..." "Yellow"
+    Write-ColorOutput "⏳ 等待数据库服务启动 (15 秒)..." "Yellow"
     Start-Sleep -Seconds 15
-    Invoke-CommandSafely "docker-compose -f $composeFile ps" "检查数据库服务状态"
+    Invoke-ChildScript -ScriptPath $dbManageScript -Arguments @("status", "-Service", "all") -Description "检查数据库服务状态" | Out-Null
 }
 
 function Initialize-BackendEnvironment {
@@ -435,22 +491,28 @@ function Initialize-FrontendEnvironment {
 function Invoke-DevelopmentTestValidation {
     Write-ColorOutput "`n🧪 运行开发环境测试验证..." "Blue"
 
-    if (Test-Path "backend-go") {
-        Invoke-CommandSafely "go test ./..." "后端测试" "backend-go" -IgnoreErrors
+    $testScript = Join-Path $Script:ScriptRoot "test.ps1"
+    if (-not (Test-Path -LiteralPath $testScript)) {
+        Write-ColorOutput "⚠️ 未找到测试脚本: $testScript，跳过测试验证" "Yellow"
+        return
+    }
+
+    if (Test-Path (Join-Path $Script:ProjectRoot "backend-go")) {
+        Invoke-ChildScript -ScriptPath $testScript -Arguments @("-Scope", "backend") -Description "后端测试" -IgnoreErrors | Out-Null
     } else {
         Write-ColorOutput "⚠️ 后端目录不存在，跳过后端测试" "Yellow"
     }
 
-    if (Test-Path "frontend") {
-        Invoke-CommandSafely "pnpm test --run" "前端测试" "frontend" -IgnoreErrors
+    if (Test-Path (Join-Path $Script:ProjectRoot "frontend")) {
+        Invoke-ChildScript -ScriptPath $testScript -Arguments @("-Scope", "frontend") -Description "前端测试" -IgnoreErrors | Out-Null
     } else {
         Write-ColorOutput "⚠️ 前端目录不存在，跳过前端测试" "Yellow"
     }
 }
 
 function Show-SetupSummary {
-    $postgresHostPort = Get-HostPort -ContainerName "inspect-postgres-dev" -ContainerPort 5432 -EnvVarName "POSTGRES_HOST_PORT" -DefaultPort 15500
-    $redisHostPort = Get-HostPort -ContainerName "inspect-redis-dev" -ContainerPort 6379 -EnvVarName "REDIS_HOST_PORT" -DefaultPort 16380
+    $postgresHostPort = Get-HostPort -Container "inspect-postgres-dev" -ContainerPort 5432 -EnvVar "POSTGRES_HOST_PORT" -DefaultPort 15500
+    $redisHostPort = Get-HostPort -Container "inspect-redis-dev" -ContainerPort 6379 -EnvVar "REDIS_HOST_PORT" -DefaultPort 16380
     $backendConfig = Get-BackendDevConfig -AllowMissingPort
 
     Write-ColorOutput "`n$('=' * 60)" "Cyan"
@@ -514,10 +576,6 @@ function Test-Prerequisites {
         @{ Command = "docker"; Name = "Docker" }
     )
 
-    if ($Services -in @("database", "backend", "all")) {
-        $tools += @{ Command = "docker-compose"; Name = "docker-compose" }
-    }
-
     if ($Services -in @("backend", "all")) {
         $tools += @{ Command = "go"; Name = "Go 运行时" }
     }
@@ -534,6 +592,16 @@ function Test-Prerequisites {
         }
         catch {
             Write-ColorOutput "❌ $($tool.Name) 未安装或不可用" "Red"
+            $allOk = $false
+        }
+    }
+
+    if ($Services -in @("database", "backend", "all")) {
+        $composeInfo = Get-DockerComposeCommand
+        if ($composeInfo.Available) {
+            Write-ColorOutput "✅ docker compose 可用" "Green"
+        } else {
+            Write-ColorOutput "❌ docker compose 未安装或不可用" "Red"
             $allOk = $false
         }
     }
@@ -594,40 +662,8 @@ function Start-DatabaseServices {
         Write-ColorOutput "将启动缺失的服务..." "Yellow"
     }
     
-    # 检查 Docker Compose 文件（已迁移为“单文件完整配置”）
-    $devComposeFile = "docker-compose.dev.yml"
-    $legacyComposeFile = "docker-compose.yml"
-
-    $composeFile = $null
-    if (Test-Path $devComposeFile) {
-        $composeFile = $devComposeFile
-    } elseif (Test-Path $legacyComposeFile) {
-        # 兼容旧结构（如历史分支/本地遗留文件）
-        $composeFile = $legacyComposeFile
-        Write-ColorOutput "⚠️ 检测到旧版配置文件: $legacyComposeFile（建议迁移到 docker-compose.dev.yml）" "Yellow"
-    } else {
-        throw "未找到 Docker Compose 配置文件: $devComposeFile"
-    }
-
-    Write-ColorOutput "使用配置文件: $composeFile" "Gray"
-
-    # 启动数据库服务（只启动 postgres 和 redis，不启动其他服务）
-    try {
-        Write-ColorOutput "🔄 启动数据库容器..." "Cyan"
-        $composeCmd = "docker-compose -f $composeFile up -d postgres redis"
-        # 通过 cmd 显式调用,改用进程调用替代动态字符串执行,避免被终端安全软件误判;2>&1 合并错误流,行为不变。
-        $result = & cmd.exe /c $composeCmd 2>&1
-        
-        if ($LASTEXITCODE -eq 0) {
-            Write-ColorOutput "✅ 数据库容器启动成功" "Green"
-        } else {
-            throw "数据库容器启动失败: $result"
-        }
-    }
-    catch {
-        Write-ColorOutput "❌ 启动数据库容器失败: $($_.Exception.Message)" "Red"
-        throw
-    }
+    $dbManageScript = Join-Path $Script:ScriptRoot "db-manage.ps1"
+    Invoke-ChildScript -ScriptPath $dbManageScript -Arguments @("start", "-Service", "all") -Description "委托 db-manage.ps1 启动数据库容器" | Out-Null
     
     # 等待服务启动
     if ($Wait -gt 0) {
@@ -722,8 +758,8 @@ NEXT_PUBLIC_ENV=development
     } else {
         # 仅提示不强制覆盖：避免误把本地自定义配置改掉
         try {
-            $actualApiUrl = Get-DotEnvValue -FilePath $frontendEnvPath -Key "NEXT_PUBLIC_API_URL"
-            $actualWsUrl = Get-DotEnvValue -FilePath $frontendEnvPath -Key "NEXT_PUBLIC_WS_URL"
+            $actualApiUrl = Get-DotEnvValue -Path $frontendEnvPath -Key "NEXT_PUBLIC_API_URL"
+            $actualWsUrl = Get-DotEnvValue -Path $frontendEnvPath -Key "NEXT_PUBLIC_WS_URL"
             if ($actualApiUrl -ne $backendConfig.ApiUrl -or $actualWsUrl -ne $backendConfig.WsUrl) {
                 Write-ColorOutput "⚠️ 检测到 frontend/.env.local 与根 .env 中的后端地址不一致，可能导致前端请求错误地址" "Yellow"
                 Write-ColorOutput "   - 当前 NEXT_PUBLIC_API_URL=${actualApiUrl}" "Gray"
@@ -758,7 +794,6 @@ function Invoke-DevDiagnose {
 
     $tools = @(
         @{ Name = "Docker"; Command = "docker"; Args = "--version" },
-        @{ Name = "docker-compose"; Command = "docker-compose"; Args = "version" },
         @{ Name = "Go"; Command = "go"; Args = "version" },
         @{ Name = "Node.js"; Command = "node"; Args = "--version" },
         @{ Name = "pnpm"; Command = "pnpm"; Args = "--version" }
@@ -773,6 +808,13 @@ function Invoke-DevDiagnose {
         catch {
             Write-StatusLine -Message $tool.Name -Status "ERROR" -Detail "未安装或不可用"
         }
+    }
+
+    $composeInfo = Get-DockerComposeCommand
+    if ($composeInfo.Available) {
+        Write-StatusLine -Message "docker compose" -Status "OK" -Detail $composeInfo.Version
+    } else {
+        Write-StatusLine -Message "docker compose" -Status "ERROR" -Detail "未安装或不可用"
     }
 
     Write-Host ""
@@ -791,8 +833,8 @@ function Invoke-DevDiagnose {
 
     Write-Host ""
     Write-ColorOutput "🗄️ 检查数据库容器与端口..." "Blue"
-    $postgresHostPort = Get-HostPort -ContainerName "inspect-postgres-dev" -ContainerPort 5432 -EnvVarName "POSTGRES_HOST_PORT" -DefaultPort 15500
-    $redisHostPort = Get-HostPort -ContainerName "inspect-redis-dev" -ContainerPort 6379 -EnvVarName "REDIS_HOST_PORT" -DefaultPort 16380
+    $postgresHostPort = Get-HostPort -Container "inspect-postgres-dev" -ContainerPort 5432 -EnvVar "POSTGRES_HOST_PORT" -DefaultPort 15500
+    $redisHostPort = Get-HostPort -Container "inspect-redis-dev" -ContainerPort 6379 -EnvVar "REDIS_HOST_PORT" -DefaultPort 16380
     $containers = @(
         @{ Name = "PostgreSQL"; Container = "inspect-postgres-dev"; Port = $postgresHostPort },
         @{ Name = "Redis"; Container = "inspect-redis-dev"; Port = $redisHostPort }
@@ -932,54 +974,6 @@ function Invoke-DevDiagnose {
     Write-ColorOutput "  - 数据库状态检查: .\scripts\db-manage.ps1 status" "White"
 }
 
-# 获取 Docker 容器映射到宿主机的端口（优先使用实际映射，其次读取环境变量，最后使用默认值）
-function Get-HostPort {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$ContainerName,
-
-        [Parameter(Mandatory = $true)]
-        [int]$ContainerPort,
-
-        [Parameter(Mandatory = $true)]
-        [string]$EnvVarName,
-
-        [Parameter(Mandatory = $true)]
-        [int]$DefaultPort
-    )
-
-    # 1) 优先从当前 Docker 实际端口映射中解析（避免环境变量未同步导致显示错误）
-    try {
-        if (Get-Command "docker" -ErrorAction SilentlyContinue) {
-            $mapping = docker port $ContainerName "$ContainerPort/tcp" 2>$null
-            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($mapping)) {
-                foreach ($line in ($mapping -split "`r?`n")) {
-                    $trimmed = $line.Trim()
-                    if ($trimmed -match ":(\\d+)\\s*$") {
-                        return [int]$matches[1]
-                    }
-                }
-            }
-        }
-    } catch {
-        # 忽略解析失败，进入后续回退逻辑
-    }
-
-    # 2) 回退：读取环境变量（docker-compose.dev.yml 使用 POSTGRES_HOST_PORT/REDIS_HOST_PORT 覆盖）
-    try {
-        $raw = [System.Environment]::GetEnvironmentVariable($EnvVarName)
-        $parsed = 0
-        if (-not [string]::IsNullOrWhiteSpace($raw) -and [int]::TryParse($raw, [ref]$parsed)) {
-            return $parsed
-        }
-    } catch {
-        # 忽略
-    }
-
-    # 3) 最后回退：默认端口
-    return $DefaultPort
-}
-
 # 健康检查
 function Test-ServicesHealth {
     if ($SkipHealthCheck) {
@@ -989,8 +983,8 @@ function Test-ServicesHealth {
     Write-ColorOutput "`n🏥 服务健康检查..." "Blue"
     
     # 检查数据库服务
-    $postgresHostPort = Get-HostPort -ContainerName "inspect-postgres-dev" -ContainerPort 5432 -EnvVarName "POSTGRES_HOST_PORT" -DefaultPort 15500
-    $redisHostPort = Get-HostPort -ContainerName "inspect-redis-dev" -ContainerPort 6379 -EnvVarName "REDIS_HOST_PORT" -DefaultPort 16380
+    $postgresHostPort = Get-HostPort -Container "inspect-postgres-dev" -ContainerPort 5432 -EnvVar "POSTGRES_HOST_PORT" -DefaultPort 15500
+    $redisHostPort = Get-HostPort -Container "inspect-redis-dev" -ContainerPort 6379 -EnvVar "REDIS_HOST_PORT" -DefaultPort 16380
     $dbServices = @(
         @{ Name = "PostgreSQL"; Port = $postgresHostPort; Host = "localhost" },
         @{ Name = "Redis"; Port = $redisHostPort; Host = "localhost" }
@@ -1069,8 +1063,8 @@ function Test-ServicesHealth {
 
 # 显示服务信息
 function Show-ServiceInfo {
-    $postgresHostPort = Get-HostPort -ContainerName "inspect-postgres-dev" -ContainerPort 5432 -EnvVarName "POSTGRES_HOST_PORT" -DefaultPort 15500
-    $redisHostPort = Get-HostPort -ContainerName "inspect-redis-dev" -ContainerPort 6379 -EnvVarName "REDIS_HOST_PORT" -DefaultPort 16380
+    $postgresHostPort = Get-HostPort -Container "inspect-postgres-dev" -ContainerPort 5432 -EnvVar "POSTGRES_HOST_PORT" -DefaultPort 15500
+    $redisHostPort = Get-HostPort -Container "inspect-redis-dev" -ContainerPort 6379 -EnvVar "REDIS_HOST_PORT" -DefaultPort 16380
     $backendConfig = Get-BackendDevConfig -AllowMissingPort
 
     Write-ColorOutput "`n📊 开发环境服务信息:" "Blue"
@@ -1115,6 +1109,11 @@ function Show-ServiceInfo {
 # 主执行函数
 function Main {
     try {
+        if ($Help) {
+            Show-Help
+            return
+        }
+
         Set-Location $Script:ProjectRoot
 
         if ($Setup) {

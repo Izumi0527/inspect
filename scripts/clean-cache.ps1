@@ -109,7 +109,7 @@ function Show-Help {
     Write-Host "    -Frontend            清理前端缓存（Next.js / Turbo / ESLint / SWC 等）"
     Write-Host "    -Logs                清理日志文件（超过7天的 .log 与 .png 截图，含 backend-go/logs/）"
     Write-Host "    -Temp                清理临时文件（.DS_Store / Thumbs.db / *.tmp）"
-    Write-Host "    -ProjectFiles        清理项目特定文件（context.json / lint报告 / 覆盖率 / MCP 快照等）"
+    Write-Host "    -ProjectFiles        清理项目特定文件（context.json / lint报告 / 前端覆盖率 / .gotmp 等）"
     Write-Host "    -GoBuild             清理 Go 构建缓存目录与编译产物（*.exe / .gocache 等）"
     Write-Host "    -ReportArtifacts     清理历史重复报表输出目录（仅 backend-go/backend-go）"
     Write-Host "    -BackendData         清理后端数据输出目录（backend-go/data/）"
@@ -661,12 +661,6 @@ function Clear-ProjectSpecificCache {
         Remove-CacheItem -Path $_.FullName -Description "TypeScript 构建信息 ($($_.Name))"
     }
 
-    # 后端覆盖率文件（Go）
-    $backendCoverage = Join-Path $script:BackendPath "coverage.out"
-    if (Test-Path -LiteralPath $backendCoverage) {
-        Remove-CacheItem -Path $backendCoverage -Description "后端覆盖率数据 (coverage.out)"
-    }
-
     # 前端认证令牌（开发环境临时文件）—— 仅警告，不自动删除
     $frontendAuth = Join-Path $script:FrontendPath "auth.json"
     if (Test-Path -LiteralPath $frontendAuth) {
@@ -678,12 +672,6 @@ function Clear-ProjectSpecificCache {
     $vitestCache = Join-Path $script:FrontendPath ".vitest"
     if (Test-Path -LiteralPath $vitestCache) {
         Remove-CacheItem -Path $vitestCache -Description "Vitest 测试缓存"
-    }
-
-    # Playwright MCP 服务端产生的日志与快照
-    $playwrightMcp = Join-Path $script:ProjectRoot ".playwright-mcp"
-    if (Test-Path -LiteralPath $playwrightMcp) {
-        Remove-CacheDirectoryFiles -Path $playwrightMcp -Description "Playwright MCP 快照与日志"
     }
 
     # Go 临时工作目录
@@ -849,8 +837,7 @@ function Clear-PlaywrightArtifacts {
         Remove-CacheItem -Path $pwResults -Description "Playwright 测试结果"
     }
 
-    # Playwright MCP 服务端快照与日志（同时由 Clear-ProjectSpecificCache 覆盖，
-    # 此处保留以支持独立 -Playwright 调用）
+    # Playwright MCP 服务端快照与日志
     $pwMcp = Join-Path $script:ProjectRoot ".playwright-mcp"
     if (Test-Path -LiteralPath $pwMcp) {
         Remove-CacheDirectoryFiles -Path $pwMcp -Description "Playwright MCP 快照与日志"
@@ -897,7 +884,7 @@ function Show-InteractiveMenu {
     Write-Host "  [3] 仅清理前端缓存（Next.js / Turbo / ESLint / SWC）"
     Write-Host "  [4] 仅清理日志文件（logs/ + backend-go/logs/ 的 .log/.png）"
     Write-Host "  [5] 仅清理临时文件（.DS_Store / Thumbs.db / *.tmp）"
-    Write-Host "  [6] 仅清理项目特定文件（lint 报告 / 覆盖率 / MCP 快照等）"
+    Write-Host "  [6] 仅清理项目特定文件（lint 报告 / 前端覆盖率 / .gotmp 等）"
     Write-Host "  ── 扩展清理 ──"
     Write-Host "  [7] Go 构建缓存与编译产物（.gocache / app.exe 等）"
     Write-Host "  [8] 历史重复报表输出目录（仅 backend-go/backend-go）"

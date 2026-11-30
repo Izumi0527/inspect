@@ -10,8 +10,8 @@ import (
 // 本文件集中管理应用版本的解析逻辑。版本权威源是仓库根 VERSION 文件，
 // 解析按以下优先级回退（见 Load）：
 //  1. 运行时环境变量 APP_VERSION（显式覆盖，如 Docker development 阶段）；
-//  2. buildInjectedVersion——正式分发链路（build-release / build-installer /
-//     deploy / upgrade / Docker）在构建时经 ldflags 注入的值，描述**二进制本身**；
+//  2. buildInjectedVersion——正式分发链路（release.yml / build-installer.ps1 /
+//     Docker）在构建时经 ldflags 注入的值，描述**二进制本身**；
 //  3. 运行目录向上查找 VERSION 文件——裸 go run / go build（无构建注入）时
 //     从源码仓库动态获取，bump 版本无需改任何代码；
 //  4. defaultAppVersion 编译期兜底——仅在 2/3 均未命中（如独立二进制在仓库外

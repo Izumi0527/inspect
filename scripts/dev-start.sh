@@ -5,7 +5,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+PROJECT_ROOT="$(resolve_project_root "$SCRIPT_DIR")"
 
 SERVICES="all"
 WAIT_SECONDS=10
@@ -178,19 +180,12 @@ command_exists() {
 }
 
 compose_cmd() {
-    if command_exists docker && docker compose version >/dev/null 2>&1; then
-        docker compose "$@"
-        return
-    fi
-    if command_exists docker-compose; then
-        docker-compose "$@"
-        return
-    fi
-    return 127
+    detect_compose_cmd || return $?
+    "${COMPOSE_CMD[@]}" "$@"
 }
 
 compose_available() {
-    compose_cmd version >/dev/null 2>&1
+    detect_compose_cmd
 }
 
 run_cmd() {
@@ -211,46 +206,6 @@ run_cmd() {
     fi
 
     die "${description} 失败"
-}
-
-dotenv_value() {
-    local file_path="$1"
-    local key="$2"
-    local default_value="${3:-}"
-
-    if [[ ! -f "$file_path" ]]; then
-        printf '%s\n' "$default_value"
-        return
-    fi
-
-    local line
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%$'\r'}"
-        local trimmed="${line#"${line%%[![:space:]]*}"}"
-        trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
-        [[ -z "$trimmed" || "$trimmed" == \#* ]] && continue
-        [[ "$trimmed" == *=* ]] || continue
-
-        local name="${trimmed%%=*}"
-        local value="${trimmed#*=}"
-        name="${name#"${name%%[![:space:]]*}"}"
-        name="${name%"${name##*[![:space:]]}"}"
-        [[ "$name" == "$key" ]] || continue
-
-        value="${value#"${value%%[![:space:]]*}"}"
-        value="${value%"${value##*[![:space:]]}"}"
-        if [[ ${#value} -ge 2 ]]; then
-            local first="${value:0:1}"
-            local last="${value: -1}"
-            if [[ ( "$first" == '"' || "$first" == "'" ) && "$last" == "$first" ]]; then
-                value="${value:1:${#value}-2}"
-            fi
-        fi
-        printf '%s\n' "$value"
-        return
-    done <"$file_path"
-
-    printf '%s\n' "$default_value"
 }
 
 get_backend_dev_config() {
@@ -312,28 +267,6 @@ get_backend_dev_config() {
     HEALTH_URL_VALUE="$health_url"
     PORT_ERROR_VALUE="$port_error"
     ENV_FILE_PATH_VALUE="$env_file_path"
-}
-
-get_host_port() {
-    local container_name="$1"
-    local container_port="$2"
-    local env_var_name="$3"
-    local default_port="$4"
-
-    local mapping
-    mapping="$(docker port "$container_name" "${container_port}/tcp" 2>/dev/null | head -n 1 || true)"
-    if [[ "$mapping" =~ :([0-9]+)$ ]]; then
-        printf '%s\n' "${BASH_REMATCH[1]}"
-        return
-    fi
-
-    local env_value="${!env_var_name:-}"
-    if [[ "$env_value" =~ ^[0-9]+$ ]]; then
-        printf '%s\n' "$env_value"
-        return
-    fi
-
-    printf '%s\n' "$default_port"
 }
 
 test_tcp() {
@@ -417,18 +350,14 @@ EOF
 initialize_database_environment() {
     write_color $'\n🗄️ 设置数据库环境...' "Blue"
 
-    local compose_file="docker-compose.dev.yml"
-    if [[ -f "$PROJECT_ROOT/docker-compose.db.yml" ]]; then
-        compose_file="docker-compose.db.yml"
-    fi
-    [[ -f "$PROJECT_ROOT/$compose_file" ]] || die "未找到数据库 Docker Compose 配置文件"
+    local db_manage_script="$SCRIPT_DIR/db-manage.sh"
+    [[ -f "$db_manage_script" ]] || die "未找到数据库管理脚本: $db_manage_script"
 
-    run_cmd "拉取数据库镜像" "$PROJECT_ROOT" false compose_cmd -f "$compose_file" pull
-    run_cmd "启动数据库服务" "$PROJECT_ROOT" false compose_cmd -f "$compose_file" up -d
+    run_cmd "委托 db-manage.sh 启动数据库服务" "$PROJECT_ROOT" false bash "$db_manage_script" start -s all
 
-    write_color "⏳ 等待数据库服务启动..." "Yellow"
+    write_color "⏳ 等待数据库服务启动 (15 秒)..." "Yellow"
     sleep 15
-    run_cmd "检查数据库服务状态" "$PROJECT_ROOT" false compose_cmd -f "$compose_file" ps
+    run_cmd "检查数据库服务状态" "$PROJECT_ROOT" false bash "$db_manage_script" status -s all
 }
 
 initialize_backend_environment() {
@@ -465,14 +394,20 @@ initialize_frontend_environment() {
 invoke_development_test_validation() {
     write_color $'\n🧪 运行开发环境测试验证...' "Blue"
 
+    local test_script="$SCRIPT_DIR/test.sh"
+    if [[ ! -f "$test_script" ]]; then
+        write_color "⚠️ 未找到测试脚本: $test_script，跳过测试验证" "Yellow"
+        return 0
+    fi
+
     if [[ -d "$PROJECT_ROOT/backend-go" ]]; then
-        run_cmd "后端测试" "$PROJECT_ROOT/backend-go" true go test ./...
+        run_cmd "后端测试" "$PROJECT_ROOT" true bash "$test_script" --scope backend
     else
         write_color "⚠️ 后端目录不存在，跳过后端测试" "Yellow"
     fi
 
     if [[ -d "$PROJECT_ROOT/frontend" ]]; then
-        run_cmd "前端测试" "$PROJECT_ROOT/frontend" true pnpm test --run
+        run_cmd "前端测试" "$PROJECT_ROOT" true bash "$test_script" --scope frontend
     else
         write_color "⚠️ 前端目录不存在，跳过前端测试" "Yellow"
     fi
@@ -587,19 +522,6 @@ database_running() {
     [[ "$DB_POSTGRES_RUNNING" == true && "$DB_REDIS_RUNNING" == true ]] && DB_BOTH_RUNNING=true
 }
 
-get_dev_compose_file() {
-    if [[ -f "$PROJECT_ROOT/docker-compose.dev.yml" ]]; then
-        printf '%s\n' "docker-compose.dev.yml"
-        return
-    fi
-    if [[ -f "$PROJECT_ROOT/docker-compose.yml" ]]; then
-        write_color "⚠️ 检测到旧版配置文件: docker-compose.yml（建议迁移到 docker-compose.dev.yml）" "Yellow"
-        printf '%s\n' "docker-compose.yml"
-        return
-    fi
-    die "未找到 Docker Compose 配置文件: docker-compose.dev.yml"
-}
-
 start_database_services() {
     write_color $'\n🗄️ 启动数据库服务...' "Blue"
 
@@ -618,12 +540,11 @@ start_database_services() {
         write_color "将启动缺失的服务..." "Yellow"
     fi
 
-    local compose_file
-    compose_file="$(get_dev_compose_file)"
-    write_color "使用配置文件: $compose_file" "Gray"
+    local db_manage_script="$SCRIPT_DIR/db-manage.sh"
+    [[ -f "$db_manage_script" ]] || die "未找到数据库管理脚本: $db_manage_script"
 
-    write_color "🔄 启动数据库容器..." "Cyan"
-    (cd "$PROJECT_ROOT" && compose_cmd -f "$compose_file" up -d postgres redis) || die "启动数据库容器失败"
+    write_color "🔄 委托 db-manage.sh 启动数据库容器..." "Cyan"
+    (cd "$PROJECT_ROOT" && bash "$db_manage_script" start -s all) || die "启动数据库容器失败"
     write_color "✅ 数据库容器启动成功" "Green"
 
     if [[ "$WAIT_SECONDS" -gt 0 ]]; then

@@ -16,6 +16,9 @@ function resolveAppVersion() {
 }
 
 const nextConfig = {
+  // 按环境变量条件开启 standalone 输出（默认未设置时保持原有输出模式，不影响 Windows 安装包与本地 pnpm start）
+  ...(process.env.NEXT_OUTPUT_STANDALONE === '1' ? { output: 'standalone' } : {}),
+
   // React Strict Mode for better development experience
   reactStrictMode: true,
 

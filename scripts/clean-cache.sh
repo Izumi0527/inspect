@@ -77,7 +77,7 @@ show_help() {
   --frontend, -Frontend          清理前端缓存（Next.js / Turbo / ESLint / SWC 等）
   --logs, -Logs                  清理日志文件（超过7天的 .log 与 .png 截图，含 backend-go/logs/）
   --temp, -Temp                  清理临时文件（.DS_Store / Thumbs.db / *.tmp）
-  --project-files, -ProjectFiles 清理项目特定文件（context.json / lint报告 / 覆盖率 / MCP 快照等）
+  --project-files, -ProjectFiles 清理项目特定文件（context.json / lint报告 / 前端覆盖率 / .gotmp 等）
   --go-build, -GoBuild           清理 Go 构建缓存目录与编译产物（*.exe / .gocache 等）
   --report-artifacts, -ReportArtifacts
                                  清理历史重复报表输出目录（仅 backend-go/backend-go）
@@ -515,9 +515,6 @@ clear_project_specific_cache() {
         remove_cache_item "$item" "TypeScript 构建信息 ($(basename -- "$item"))"
     done < <(find_project_files "$FRONTEND_PATH" "*.tsbuildinfo")
 
-    path="$BACKEND_PATH/coverage.out"
-    [[ -e "$path" ]] && remove_cache_item "$path" "后端覆盖率数据 (coverage.out)"
-
     path="$FRONTEND_PATH/auth.json"
     if [[ -e "$path" ]]; then
         log_warning "发现前端认证文件 (auth.json)，如需清理请手动删除"
@@ -526,9 +523,6 @@ clear_project_specific_cache() {
 
     path="$FRONTEND_PATH/.vitest"
     [[ -e "$path" ]] && remove_cache_item "$path" "Vitest 测试缓存"
-
-    path="$PROJECT_ROOT/.playwright-mcp"
-    [[ -e "$path" ]] && remove_cache_directory_files "$path" "Playwright MCP 快照与日志"
 
     path="$PROJECT_ROOT/.gotmp"
     [[ -e "$path" ]] && remove_cache_item "$path" "Go 临时目录 (.gotmp)"
@@ -675,7 +669,7 @@ show_interactive_menu() {
   [3] 仅清理前端缓存（Next.js / Turbo / ESLint / SWC）
   [4] 仅清理日志文件（logs/ + backend-go/logs/ 的 .log/.png）
   [5] 仅清理临时文件（.DS_Store / Thumbs.db / *.tmp）
-  [6] 仅清理项目特定文件（lint 报告 / 覆盖率 / MCP 快照等）
+  [6] 仅清理项目特定文件（lint 报告 / 前端覆盖率 / .gotmp 等）
   ── 扩展清理 ──
   [7] Go 构建缓存与编译产物（.gocache / app.exe 等）
   [8] 历史重复报表输出目录（仅 backend-go/backend-go）

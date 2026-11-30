@@ -15,7 +15,7 @@ import (
 // 仓库级版本一致性契约：
 //
 // 版本权威源是仓库根 VERSION 文件（README 与各构建脚本共同声明）。分发链路
-// （build-release / build-installer / deploy / upgrade）都在构建时把 VERSION
+// （release.yml / build-installer.ps1 / prod-start）都在构建时把 VERSION
 // 经 ldflags 注入 config.buildInjectedVersion，但存在三处「兜底值」需要人工
 // 与 VERSION 保持同步，历史上已经漂移：
 //   - backend-go/internal/config/version.go 的 defaultAppVersion（编译期最后兜底）

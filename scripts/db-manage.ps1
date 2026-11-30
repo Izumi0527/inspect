@@ -36,7 +36,10 @@
     seed-admin 操作是否跳过数据库迁移（不推荐）
 
 .PARAMETER Force
-    init 操作跳过确认提示
+    init/reset 操作跳过确认提示
+
+.PARAMETER Help
+    显示帮助信息
 
 .EXAMPLE
     .\scripts\db-manage.ps1 start
@@ -71,7 +74,7 @@
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true, Position = 0)]
+    [Parameter(Position = 0)]
     [ValidateSet("start", "stop", "reset", "backup", "status", "logs", "init", "verify", "seed-admin")]
     [string]$Action,
     
@@ -88,8 +91,10 @@ param(
     [string]$FullName = "系统管理员",
     [switch]$SkipMigrate,
 
-    # init 参数
-    [switch]$Force
+    # init/reset 参数
+    [switch]$Force,
+
+    [switch]$Help
 )
 
 # 设置错误处理
@@ -98,9 +103,62 @@ $ProgressPreference = "SilentlyContinue"
 
 # 脚本根目录（避免在函数内使用 $MyInvocation 导致 Path 为 $null）
 $script:ScriptRoot = $PSScriptRoot
-$script:ProjectRoot = Split-Path -Parent $script:ScriptRoot
+if ([string]::IsNullOrWhiteSpace($script:ScriptRoot) -and $MyInvocation.MyCommand.Path) {
+    $script:ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+}
+if ([string]::IsNullOrWhiteSpace($script:ScriptRoot)) {
+    $candidateScriptsDir = Join-Path (Get-Location).Path "scripts"
+    if (Test-Path -LiteralPath (Join-Path $candidateScriptsDir "lib\common.ps1")) {
+        $script:ScriptRoot = $candidateScriptsDir
+    } else {
+        $script:ScriptRoot = (Get-Location).Path
+    }
+}
+. (Join-Path $script:ScriptRoot 'lib\common.ps1')
+$script:ProjectRoot = Resolve-ProjectRoot -ScriptRoot $script:ScriptRoot
 $script:DatabasePath = Join-Path $script:ProjectRoot "database"
 $script:InitCompleteFile = Join-Path $script:DatabasePath "database-init-complete.sql"
+$script:ComposeExecutable = $null
+$script:ComposePrefixArgs = @()
+
+function Show-Help {
+    Write-Host @"
+数据库管理工具（PowerShell 版）
+
+用法:
+  .\scripts\db-manage.ps1 <action> [options]
+
+Action:
+  start        启动 PostgreSQL 与 Redis
+  stop         停止数据库服务
+  reset        重置数据库服务和数据卷
+  backup       备份 PostgreSQL / Redis
+  status       查看服务状态
+  logs         查看服务日志
+  init         执行数据库初始化
+  verify       静态验证整合 SQL、文档归档和 Docker 引用
+  seed-admin   初始化默认管理员账号与 RBAC
+
+Options:
+  -Service <postgres|redis|all>          指定服务，默认 all
+  -BackupPath <path>                     备份目录，默认 backups
+  -Username <value>                      seed-admin 用户名
+  -Password <value>                      seed-admin 密码
+  -Email <value>                         seed-admin 邮箱
+  -Role <value>                          seed-admin 角色
+  -FullName <value>                      seed-admin 显示名
+  -SkipMigrate                           seed-admin 跳过迁移
+  -Force                                 init/reset 跳过确认提示
+  -Help                                  显示帮助
+
+示例:
+  .\scripts\db-manage.ps1 start
+  .\scripts\db-manage.ps1 init -Force
+  .\scripts\db-manage.ps1 verify
+  .\scripts\db-manage.ps1 logs -Service postgres
+  .\scripts\db-manage.ps1 seed-admin -Username admin -Password admin123
+"@
+}
 
 # 颜色输出函数
 function Write-ColorOutput {
@@ -158,6 +216,57 @@ function Invoke-CommandSafely {
     }
 }
 
+# 自动探测 Docker Compose 命令（优先 docker compose v2，回退 docker-compose v1）
+function Initialize-DockerComposeCommand {
+    if ($script:ComposeExecutable) {
+        return
+    }
+
+    $composeInfo = Get-DockerComposeCommand
+    if ($composeInfo.Available) {
+        $script:ComposeExecutable = $composeInfo.Executable
+        $script:ComposePrefixArgs = $composeInfo.PrefixArgs
+        return
+    }
+
+    throw "未找到 docker compose 或 docker-compose"
+}
+
+function Invoke-ComposeCommand {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$ComposeArgs,
+
+        [string]$Description = "",
+
+        [switch]$IgnoreErrors
+    )
+
+    Initialize-DockerComposeCommand
+    $allArgs = @($script:ComposePrefixArgs) + $ComposeArgs
+    $preview = (@($script:ComposeExecutable) + $allArgs) -join " "
+    Write-ColorOutput "执行: $preview" "Cyan"
+
+    try {
+        & $script:ComposeExecutable @allArgs
+        if ($LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) {
+            if ($Description) {
+                Write-ColorOutput "✅ $Description" "Green"
+            }
+            return
+        }
+        throw "命令执行失败，退出代码: $LASTEXITCODE"
+    }
+    catch {
+        if ($IgnoreErrors) {
+            Write-ColorOutput "⚠️ $Description 失败: $($_.Exception.Message)" "Yellow"
+            return
+        }
+        Write-ColorOutput "❌ $Description 失败: $($_.Exception.Message)" "Red"
+        throw
+    }
+}
+
 # 获取 Docker Compose 文件
 function Get-ComposeFile {
     $composeFiles = @(
@@ -200,11 +309,10 @@ function Start-DatabaseServices {
     
     if ($serviceNames.Count -eq 0) {
         # 启动所有服务
-        Invoke-CommandSafely "docker-compose -f $composeFile up -d" "启动所有数据库服务"
+        Invoke-ComposeCommand -ComposeArgs @("-f", $composeFile, "up", "-d") -Description "启动所有数据库服务"
     } else {
         # 启动指定服务
-        $serviceList = $serviceNames -join " "
-        Invoke-CommandSafely "docker-compose -f $composeFile up -d $serviceList" "启动 $Service 服务"
+        Invoke-ComposeCommand -ComposeArgs (@("-f", $composeFile, "up", "-d") + $serviceNames) -Description "启动 $Service 服务"
     }
     
     Write-ColorOutput "✅ 数据库服务已启动" "Green"
@@ -222,11 +330,11 @@ function Stop-DatabaseServices {
     
     if ($serviceNames.Count -eq 0) {
         # 停止所有服务
-        Invoke-CommandSafely "docker-compose -f $composeFile down" "停止所有数据库服务"
+        Invoke-ComposeCommand -ComposeArgs @("-f", $composeFile, "down") -Description "停止所有数据库服务"
     } else {
         # 停止指定服务
         foreach ($serviceName in $serviceNames) {
-            Invoke-CommandSafely "docker-compose -f $composeFile stop $serviceName" "停止 $serviceName 服务" -IgnoreErrors
+            Invoke-ComposeCommand -ComposeArgs @("-f", $composeFile, "stop", $serviceName) -Description "停止 $serviceName 服务" -IgnoreErrors
         }
     }
     
@@ -238,19 +346,21 @@ function Reset-DatabaseServices {
     Write-ColorOutput "`n🔄 重置数据库..." "Blue"
     Write-ColorOutput "⚠️ 警告: 此操作将删除所有数据！" "Yellow"
     
-    $confirmation = Read-Host "确认重置数据库? (y/N)"
-    if ($confirmation -ne "y" -and $confirmation -ne "Y") {
-        Write-ColorOutput "操作已取消" "Yellow"
-        return
+    if (-not $Force) {
+        $confirmation = Read-Host "确认重置数据库? (y/N)"
+        if ($confirmation -ne "y" -and $confirmation -ne "Y") {
+            Write-ColorOutput "操作已取消" "Yellow"
+            return
+        }
     }
     
     $composeFile = Get-ComposeFile
     
     # 停止并删除容器和卷
-    Invoke-CommandSafely "docker-compose -f $composeFile down -v" "停止服务并删除数据卷"
+    Invoke-ComposeCommand -ComposeArgs @("-f", $composeFile, "down", "-v") -Description "停止服务并删除数据卷"
     
     # 重新启动服务
-    Invoke-CommandSafely "docker-compose -f $composeFile up -d" "重新启动数据库服务"
+    Invoke-ComposeCommand -ComposeArgs @("-f", $composeFile, "up", "-d") -Description "重新启动数据库服务"
     
     Write-ColorOutput "✅ 数据库已重置" "Green"
     
@@ -463,10 +573,7 @@ function Get-DatabaseConnection {
         $useDocker = $true
     }
 
-    $envFile = Join-Path $script:ProjectRoot ".env"
-    if (-not (Test-Path $envFile)) {
-        $envFile = Join-Path $script:ProjectRoot ".env.development"
-    }
+    $envFile = Resolve-EnvFile -ProjectRoot $script:ProjectRoot -Candidates @(".env", ".env.development")
 
     $dbHost = "localhost"
     $dbPort = "15500"
@@ -479,15 +586,13 @@ function Get-DatabaseConnection {
         $dbPort = "5432"
     }
 
-    if (Test-Path $envFile) {
+    if ($envFile) {
         Write-ColorOutput "[信息] 读取环境文件: $envFile" "Blue"
-        foreach ($line in (Get-Content $envFile)) {
-            if ($line -match "^DB_HOST=(.+)$") { $dbHost = $matches[1] }
-            if ($line -match "^DB_PORT=(.+)$") { $dbPort = $matches[1] }
-            if ($line -match "^DB_NAME=(.+)$") { $dbName = $matches[1] }
-            if ($line -match "^DB_USER=(.+)$") { $dbUser = $matches[1] }
-            if ($line -match "^DB_PASSWORD=(.+)$") { $dbPassword = $matches[1] }
-        }
+        $dbHost = Get-DotEnvValue -Path $envFile -Key "DB_HOST" -Default $dbHost
+        $dbPort = Get-DotEnvValue -Path $envFile -Key "DB_PORT" -Default $dbPort
+        $dbName = Get-DotEnvValue -Path $envFile -Key "DB_NAME" -Default $dbName
+        $dbUser = Get-DotEnvValue -Path $envFile -Key "DB_USER" -Default $dbUser
+        $dbPassword = Get-DotEnvValue -Path $envFile -Key "DB_PASSWORD" -Default $dbPassword
     } else {
         Write-ColorOutput "[警告] 未找到 .env 文件，使用默认配置" "Yellow"
     }
@@ -596,11 +701,8 @@ function Seed-AdminUser {
     }
 
     # 选择环境文件（优先 .env）
-    $envFile = Join-Path $projectRoot ".env"
-    if (-not (Test-Path $envFile)) {
-        $envFile = Join-Path $projectRoot ".env.development"
-    }
-    if (Test-Path $envFile) {
+    $envFile = Resolve-EnvFile -ProjectRoot $projectRoot -Candidates @(".env", ".env.development")
+    if ($envFile) {
         $env:ENV_FILE = $envFile
         Write-ColorOutput "使用环境文件: $envFile" "Gray"
     } else {
@@ -648,7 +750,7 @@ function Show-ServiceStatus {
     Write-ColorOutput "`n📊 数据库服务状态:" "Blue"
     
     $composeFile = Get-ComposeFile
-    Invoke-CommandSafely "docker-compose -f $composeFile ps" "获取服务状态"
+    Invoke-ComposeCommand -ComposeArgs @("-f", $composeFile, "ps") -Description "获取服务状态"
     
     # 显示容器健康状态
     Write-ColorOutput "`n🏥 容器健康状态:" "Blue"
@@ -672,66 +774,17 @@ function Show-ServiceLogs {
     
     if ($serviceNames.Count -eq 0) {
         # 显示所有服务日志
-        Invoke-CommandSafely "docker-compose -f $composeFile logs --tail=50" "获取所有服务日志"
+        Invoke-ComposeCommand -ComposeArgs @("-f", $composeFile, "logs", "--tail=50") -Description "获取所有服务日志"
     } else {
         # 显示指定服务日志
-        $serviceList = $serviceNames -join " "
-        Invoke-CommandSafely "docker-compose -f $composeFile logs --tail=50 $serviceList" "获取 $Service 服务日志"
+        Invoke-ComposeCommand -ComposeArgs (@("-f", $composeFile, "logs", "--tail=50") + $serviceNames) -Description "获取 $Service 服务日志"
     }
-}
-
-# 获取 Docker 容器映射到宿主机的端口（优先使用实际映射，其次读取环境变量，最后使用默认值）
-function Get-HostPort {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$ContainerName,
-
-        [Parameter(Mandatory = $true)]
-        [int]$ContainerPort,
-
-        [Parameter(Mandatory = $true)]
-        [string]$EnvVarName,
-
-        [Parameter(Mandatory = $true)]
-        [int]$DefaultPort
-    )
-
-    # 1) 优先从当前 Docker 实际端口映射中解析（避免环境变量未同步导致显示错误）
-    try {
-        if (Get-Command "docker" -ErrorAction SilentlyContinue) {
-            $mapping = docker port $ContainerName "$ContainerPort/tcp" 2>$null
-            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($mapping)) {
-                foreach ($line in ($mapping -split "`r?`n")) {
-                    $trimmed = $line.Trim()
-                    if ($trimmed -match ":(\\d+)\\s*$") {
-                        return [int]$matches[1]
-                    }
-                }
-            }
-        }
-    } catch {
-        # 忽略解析失败，进入后续回退逻辑
-    }
-
-    # 2) 回退：读取环境变量（docker-compose.dev.yml 使用 POSTGRES_HOST_PORT/REDIS_HOST_PORT 覆盖）
-    try {
-        $raw = [System.Environment]::GetEnvironmentVariable($EnvVarName)
-        $parsed = 0
-        if (-not [string]::IsNullOrWhiteSpace($raw) -and [int]::TryParse($raw, [ref]$parsed)) {
-            return $parsed
-        }
-    } catch {
-        # 忽略
-    }
-
-    # 3) 最后回退：默认端口
-    return $DefaultPort
 }
 
 # 显示服务信息
 function Show-ServiceInfo {
-    $postgresHostPort = Get-HostPort -ContainerName "inspect-postgres-dev" -ContainerPort 5432 -EnvVarName "POSTGRES_HOST_PORT" -DefaultPort 15500
-    $redisHostPort = Get-HostPort -ContainerName "inspect-redis-dev" -ContainerPort 6379 -EnvVarName "REDIS_HOST_PORT" -DefaultPort 16380
+    $postgresHostPort = Get-HostPort -Container "inspect-postgres-dev" -ContainerPort 5432 -EnvVar "POSTGRES_HOST_PORT" -DefaultPort 15500
+    $redisHostPort = Get-HostPort -Container "inspect-redis-dev" -ContainerPort 6379 -EnvVar "REDIS_HOST_PORT" -DefaultPort 16380
 
     Write-ColorOutput "`n📊 服务访问地址:" "Blue"
     Write-ColorOutput "  🗄️ PostgreSQL: localhost:$postgresHostPort" "White"
@@ -745,6 +798,15 @@ function Show-ServiceInfo {
 # 主执行函数
 function Main {
     try {
+        if ($Help) {
+            Show-Help
+            return
+        }
+
+        if ([string]::IsNullOrWhiteSpace($Action)) {
+            throw "缺少 Action 参数。使用 -Help 查看用法"
+        }
+
         Write-ColorOutput "🗄️ 数据库管理工具" "Green"
         Write-ColorOutput "操作: $Action, 服务: $Service" "Cyan"
         Write-ColorOutput "$('=' * 50)" "Cyan"

@@ -4,20 +4,20 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+PROJECT_ROOT="$(resolve_project_root "$SCRIPT_DIR")"
 COMPOSE_FILE="$PROJECT_ROOT/docker-compose.prod.yml"
 
 # 应用版本注入 docker build args（backend ldflags / 前端 NEXT_PUBLIC_APP_VERSION）。
-# 权威源是仓库根 VERSION，与 build-release.sh、deploy-ubuntu.sh 保持同一口径；
+# 权威源是仓库根 VERSION，与 prod-start.ps1、release.yml、build-installer.ps1 保持同一口径；
 # compose 中 ${APP_VERSION:-0.0.0} 在外部直接调用 docker compose 时退化为占位值。
-APP_VERSION="$(tr -d ' \t\r\n' < "$PROJECT_ROOT/VERSION" 2>/dev/null || true)"
-APP_VERSION="${APP_VERSION:-0.0.0}"
+APP_VERSION="$(get_app_version "$PROJECT_ROOT" "0.0.0")"
 export APP_VERSION
 
 ACTION="start"
 ENV_FILE=""
 WITH_NGINX=false
-MONITORING=false
 BUILD=false
 PULL=false
 FOLLOW=false
@@ -83,7 +83,6 @@ show_help() {
 常用选项:
   --env-file, -EnvFile <file>     指定环境变量文件，默认使用 .env.production（缺失时按 .env.example 自动生成）
   --with-nginx, -WithNginx        启用 with-nginx profile
-  --monitoring, -Monitoring       启用 monitoring profile
   --service, -Service <name>      限定服务，可重复传入
   --pull, -Pull                   start 前先拉取镜像
   --build, -Build                 start 时追加 --build
@@ -101,7 +100,7 @@ show_help() {
 示例:
   ./scripts/prod-start.sh
   ./scripts/prod-start.sh --env-file .env.production --pull --build
-  ./scripts/prod-start.sh --with-nginx --monitoring
+  ./scripts/prod-start.sh --with-nginx
   ./scripts/prod-start.sh --action status
   ./scripts/prod-start.sh --action logs --service backend --follow
   ./scripts/prod-start.sh --action config
@@ -128,10 +127,6 @@ parse_args() {
                 ;;
             --with-nginx|-WithNginx)
                 WITH_NGINX=true
-                shift
-                ;;
-            --monitoring|-Monitoring)
-                MONITORING=true
                 shift
                 ;;
             --service|-Service)
@@ -200,46 +195,6 @@ parse_args() {
     [[ "$WAIT_SECONDS" =~ ^[0-9]+$ && "$WAIT_SECONDS" -le 600 ]] || die "--wait 必须在 0..600 范围内"
 }
 
-dotenv_value() {
-    local file_path="$1"
-    local key="$2"
-    local default_value="${3:-}"
-
-    if [[ -z "$file_path" || ! -f "$file_path" ]]; then
-        printf '%s\n' "$default_value"
-        return
-    fi
-
-    local line
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%$'\r'}"
-        local trimmed="${line#"${line%%[![:space:]]*}"}"
-        trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
-        [[ -z "$trimmed" || "$trimmed" == \#* ]] && continue
-        [[ "$trimmed" == *=* ]] || continue
-
-        local name="${trimmed%%=*}"
-        local value="${trimmed#*=}"
-        name="${name#"${name%%[![:space:]]*}"}"
-        name="${name%"${name##*[![:space:]]}"}"
-        [[ "$name" == "$key" ]] || continue
-
-        value="${value#"${value%%[![:space:]]*}"}"
-        value="${value%"${value##*[![:space:]]}"}"
-        if [[ ${#value} -ge 2 ]]; then
-            local first="${value:0:1}"
-            local last="${value: -1}"
-            if [[ ( "$first" == '"' || "$first" == "'" ) && "$last" == "$first" ]]; then
-                value="${value:1:${#value}-2}"
-            fi
-        fi
-        printf '%s\n' "$value"
-        return
-    done <"$file_path"
-
-    printf '%s\n' "$default_value"
-}
-
 get_config_value() {
     local name="$1"
     local env_value="${!name:-}"
@@ -273,21 +228,12 @@ resolve_production_env_file() {
         return
     fi
 
-    if [[ -f "$PROJECT_ROOT/.env.production" ]]; then
-        printf '%s\n' "$PROJECT_ROOT/.env.production"
-        return
-    fi
+    resolve_env_file "$PROJECT_ROOT" ".env.production" || true
 }
 
 initialize_docker_compose_command() {
-    if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-        COMPOSE_CMD=(docker compose)
-        return
-    fi
-
-    if command -v docker-compose >/dev/null 2>&1; then
-        COMPOSE_CMD=(docker-compose)
-        return
+    if detect_compose_cmd; then
+        return 0
     fi
 
     die "未找到 docker compose 或 docker-compose，请先安装 Docker。"
@@ -303,10 +249,6 @@ build_compose_base_args() {
 
     if [[ "$WITH_NGINX" == true ]]; then
         BASE_ARGS+=(--profile with-nginx)
-    fi
-
-    if [[ "$MONITORING" == true ]]; then
-        BASE_ARGS+=(--profile monitoring)
     fi
 }
 
@@ -357,9 +299,6 @@ test_production_config() {
     fi
 
     local required=(POSTGRES_PASSWORD REDIS_PASSWORD SECRET_KEY JWT_SECRET_KEY)
-    if [[ "$MONITORING" == true ]]; then
-        required+=(GRAFANA_ADMIN_PASSWORD)
-    fi
 
     local missing=()
     local name
@@ -374,7 +313,7 @@ test_production_config() {
     fi
 
     local weak_secrets=()
-    for name in SECRET_KEY JWT_SECRET_KEY GRAFANA_ADMIN_PASSWORD; do
+    for name in SECRET_KEY JWT_SECRET_KEY; do
         local value
         value="$(get_config_value "$name")"
         [[ -z "$value" ]] && continue
@@ -440,13 +379,10 @@ show_startup_summary() {
         write_color "  EnvFile: 未使用文件，仅使用当前进程环境变量" "Yellow"
     fi
 
-    local profiles=()
-    [[ "$WITH_NGINX" == true ]] && profiles+=(with-nginx)
-    [[ "$MONITORING" == true ]] && profiles+=(monitoring)
-    if [[ "${#profiles[@]}" -eq 0 ]]; then
-        write_color "  Profiles: default" "White"
+    if [[ "$WITH_NGINX" == true ]]; then
+        write_color "  Profiles: with-nginx" "White"
     else
-        write_color "  Profiles: ${profiles[*]}" "White"
+        write_color "  Profiles: default" "White"
     fi
 
     if [[ "${#SERVICE[@]}" -gt 0 ]]; then

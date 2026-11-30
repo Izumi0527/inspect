@@ -32,7 +32,7 @@ RUN go mod download
 
 COPY . .
 
-# 应用版本注入：与 build-release.sh / deploy-ubuntu.sh 相同的 ldflags 口径，
+# 应用版本注入：与 release.yml / prod-start.* 相同的 ldflags 口径，
 # 注入目标 buildInjectedVersion 为空表示「未注入」，运行时回退链自动落到编译期兜底值。
 ARG APP_VERSION
 ENV CGO_ENABLED=0

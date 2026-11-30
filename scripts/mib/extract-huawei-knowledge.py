@@ -932,7 +932,16 @@ def write_vrp_modules_go(path: Path, modules: set[str]) -> None:
         pass
 
 
-def resolve_inputs(docx_dir: Path) -> dict[str, list[Path]]:
+def resolve_inputs(docx_dir: Path, single_docx: Path | None = None) -> dict[str, list[Path]]:
+    if single_docx is not None:
+        if not single_docx.is_file():
+            raise FileNotFoundError(f'docx 文件不存在: {single_docx}')
+        if single_docx.suffix.lower() != '.docx':
+            raise ValueError(f'非 .docx 文件: {single_docx}')
+        dtype = detect_docx_type(single_docx)
+        if dtype != 'mib':
+            raise ValueError(f'--docx 仅支持 MIB 参考文档，检测到文档类型为 {dtype}: {single_docx}')
+        return {'mib': [single_docx], 'alarms': [], 'logs': []}
     if not docx_dir.is_dir():
         raise FileNotFoundError(f'docx 目录不存在: {docx_dir}')
     grouped: dict[str, list[Path]] = {'mib': [], 'alarms': [], 'logs': []}
@@ -950,6 +959,7 @@ def resolve_inputs(docx_dir: Path) -> dict[str, list[Path]]:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='华为 S 系列官方全量知识库抽取脚本')
+    parser.add_argument('--docx', type=Path, help='指定单个 MIB .docx 文件（覆盖 --docx-dir，须配合 --only-alarms 使用）')
     parser.add_argument('--docx-dir', type=Path, default=DEFAULT_DOCX_DIR, help='包含 4 份华为 .docx 的目录')
     parser.add_argument(
         '--supplement',
@@ -958,6 +968,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help='V600 增量补充 JSON 路径',
     )
     parser.add_argument('--no-supplement', action='store_true', help='禁用增量补充 JSON')
+    parser.add_argument(
+        '--only-alarms',
+        action='store_true',
+        help='仅生成兼容版 huawei-alarms.json 与 trap-oids.ts，不写 .json.gz 知识库与 vrp_modules_generated.go',
+    )
+    parser.add_argument('--out-json', type=Path, default=OUT_ALARMS_JSON, help='兼容版告警 JSON 输出路径')
+    parser.add_argument('--out-ts', type=Path, default=OUT_TRAP_TS, help='前端 Trap OID 词典 TS 输出路径')
     parser.add_argument('--preserve-existing', dest='preserve_existing', action='store_true', default=True)
     parser.add_argument('--no-preserve-existing', dest='preserve_existing', action='store_false')
     parser.add_argument('--dry-run', action='store_true', help='仅解析并输出统计，不写入磁盘')
@@ -966,8 +983,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    if args.docx is not None and not args.only_alarms:
+        print('--docx 单文件模式必须配合 --only-alarms 使用，避免覆盖全局 .json.gz 知识库与 vrp_modules_generated.go', file=sys.stderr)
+        return 1
     try:
-        grouped = resolve_inputs(args.docx_dir)
+        grouped = resolve_inputs(args.docx_dir, args.docx)
     except (FileNotFoundError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -1004,22 +1024,23 @@ def main(argv: list[str] | None = None) -> int:
     parsed_logs: list[dict] = []
     seen_log_keys: set[tuple[str, str, int]] = set()
     log_modules: set[str] = set()
-    for p in grouped['logs']:
-        items, mods = parse_log_docx(p)
-        for item in items:
-            key = (item['module'], item['mnemonic'], item['severity'])
-            if key not in seen_log_keys:
-                seen_log_keys.add(key)
-                parsed_logs.append(item)
-        log_modules.update(mods)
+    if not args.only_alarms:
+        for p in grouped['logs']:
+            items, mods = parse_log_docx(p)
+            for item in items:
+                key = (item['module'], item['mnemonic'], item['severity'])
+                if key not in seen_log_keys:
+                    seen_log_keys.add(key)
+                    parsed_logs.append(item)
+            log_modules.update(mods)
 
     # 兼容基线初始化
     out_traps: dict[str, dict] = {}
     out_nodes: dict[str, dict] = {}
     severity_varbinds: dict[str, dict] = {}
     reason_varbinds: dict[str, str] = {}
-    if args.preserve_existing and OUT_ALARMS_JSON.is_file():
-        existing = json.loads(OUT_ALARMS_JSON.read_text(encoding='utf-8'))
+    if args.preserve_existing and args.out_json.is_file():
+        existing = json.loads(args.out_json.read_text(encoding='utf-8'))
         out_traps.update(existing.get('traps', {}))
         out_nodes.update(existing.get('nodes', {}))
         severity_varbinds.update(existing.get('severity_varbinds', {}))
@@ -1089,6 +1110,43 @@ def main(argv: list[str] | None = None) -> int:
     sorted_traps = {k: out_traps[k] for k in sorted(out_traps, key=oid_key)}
     sorted_nodes = {k: out_nodes[k] for k in sorted(out_nodes, key=oid_key)}
 
+    if args.docx is not None:
+        source_parts = [args.docx.name]
+        if not args.no_supplement and args.supplement is not None and args.supplement.is_file():
+            source_parts.append(args.supplement.name)
+        source_desc = ' + '.join(source_parts)
+    else:
+        source_desc = 'Huawei V200R024C00 + FutureMatrix V200R025C00 + huawei-alarms-v600-supplement.json'
+
+    if args.only_alarms:
+        if not args.dry_run:
+            legacy_catalog = {
+                'schema_version': 1,
+                'source': source_desc,
+                'generator': 'scripts/mib/extract-huawei-knowledge.py',
+                'severity_varbinds': {k: severity_varbinds[k] for k in sorted(severity_varbinds, key=oid_key)},
+                'reason_varbinds': {k: reason_varbinds[k] for k in sorted(reason_varbinds, key=oid_key)},
+                'traps': sorted_traps,
+                'nodes': sorted_nodes,
+            }
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(json.dumps(legacy_catalog, ensure_ascii=False, indent=1) + '\n', encoding='utf-8', newline='\n')
+            args.out_ts.parent.mkdir(parents=True, exist_ok=True)
+            write_trap_ts(args.out_ts, sorted_traps, source_desc, added_traps)
+            print(
+                f'[only-alarms] legacy_traps={len(sorted_traps)} (supplement +{added_traps}) '
+                f'legacy_nodes={len(sorted_nodes)} (supplement +{added_nodes}) '
+                f'severity_varbinds={len(severity_varbinds)} reason_varbinds={len(reason_varbinds)} | '
+                f'json -> {args.out_json} | ts -> {args.out_ts}'
+            )
+        else:
+            print(
+                f'[dry-run] [only-alarms] legacy_traps={len(sorted_traps)} (supplement +{added_traps}) '
+                f'legacy_nodes={len(sorted_nodes)} (supplement +{added_nodes}) '
+                f'severity_varbinds={len(severity_varbinds)} reason_varbinds={len(reason_varbinds)}'
+            )
+        return 0
+
     mib_list = [mib_catalog[k] for k in sorted(mib_catalog, key=oid_key)]
     mib_modules = {n['mib'] for n in mib_list if n['mib']}
     mib_kb = {
@@ -1111,7 +1169,6 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     all_vrp_modules = log_modules | alarm_modules
-    source_desc = 'Huawei V200R024C00 + FutureMatrix V200R025C00 + huawei-alarms-v600-supplement.json'
 
     if not args.dry_run:
         legacy_catalog = {
@@ -1123,11 +1180,13 @@ def main(argv: list[str] | None = None) -> int:
             'traps': sorted_traps,
             'nodes': sorted_nodes,
         }
-        OUT_ALARMS_JSON.write_text(json.dumps(legacy_catalog, ensure_ascii=False, indent=1) + '\n', encoding='utf-8', newline='\n')
+        args.out_json.parent.mkdir(parents=True, exist_ok=True)
+        args.out_json.write_text(json.dumps(legacy_catalog, ensure_ascii=False, indent=1) + '\n', encoding='utf-8', newline='\n')
         mib_gz_bytes = write_deterministic_gz(OUT_MIB_GZ, mib_kb)
         alarms_gz_bytes = write_deterministic_gz(OUT_ALARMS_KB_GZ, alarms_kb)
         logs_gz_bytes = write_deterministic_gz(OUT_LOGS_KB_GZ, logs_kb)
-        write_trap_ts(OUT_TRAP_TS, sorted_traps, source_desc, added_traps)
+        args.out_ts.parent.mkdir(parents=True, exist_ok=True)
+        write_trap_ts(args.out_ts, sorted_traps, source_desc, added_traps)
         write_vrp_modules_go(OUT_VRP_MODULES_GO, all_vrp_modules)
         print(
             f'mib_modules={len(mib_modules)} mib_nodes={len(mib_list)} ({mib_gz_bytes} B) | '
