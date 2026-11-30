@@ -324,6 +324,7 @@ jobs:
           Windows：\`inspect_${VERSION}_windows_amd64_setup.exe\`（Inno Setup 安装包）与 \`.sha256\` 校验和。
           NOTES
           gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "v${VERSION}" \
             --notes-file "$notes_file" \
             dist/*.tar.gz dist/*.exe dist/*.sha256
