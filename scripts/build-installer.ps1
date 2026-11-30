@@ -8,8 +8,10 @@
       - 后端：go build -ldflags 注入 internal/config.buildInjectedVersion
       - 前端：NEXT_PUBLIC_APP_VERSION 环境变量注入 next build
       - 安装包：ISCC /DAppVersion 覆盖
-    复用既有 InspectRuntime/frontend/node_modules 与 runtime/node.exe（版本无关，体量大）。
-    产出 build/installer-output/InspectSetup.exe。
+    前端 node_modules 缺失时按 frontend/pnpm-lock.yaml 仅安装生产依赖（hoisted，不含 devDependencies）；
+    已存在时复用。runtime/node.exe 缺失时由 -NodeExe 提供。
+    打包前执行内容白名单校验，确保安装包不含日志、pid、锁文件、构建缓存等多余文件。
+    产出 build/installer-output/InspectSetup-<版本>-<时间戳>.exe。
 
 .PARAMETER SkipBackend
     跳过后端 go build（复用已存在 app.exe）。
@@ -20,6 +22,12 @@
 .PARAMETER SkipInstaller
     跳过 ISCC 编译（仅构建与组装产物）。
 
+.PARAMETER NodeExe
+    node.exe 路径。runtime/node.exe 不存在时复制该文件作为安装包内置 Node 运行时（CI 传入 setup-node 的 node.exe）。
+
+.PARAMETER ReleaseVersion
+    覆盖版本号（默认读取仓库根 VERSION；CI 手动触发时用于与产物命名保持一致）。
+
 .NOTES
     前端用 `next build` 直接产出（next.config.js 已 ignoreBuildErrors / ignoreDuringBuilds）；
     类型与 lint 质量门禁由 scripts/test.ps1 单独承担，避免打包链路被环境差异阻断。
@@ -28,7 +36,9 @@
 param(
     [switch]$SkipBackend,
     [switch]$SkipFrontend,
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [string]$NodeExe = "",
+    [string]$ReleaseVersion = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -110,10 +120,78 @@ function Set-InstallerScriptsBom {
     }
 }
 
+# 安装包内容白名单：各运行时子目录顶层只允许这些条目，防止本地残留（日志/pid/锁文件等）被 Inno Setup 递归打进安装包。
+$AllowedBackendEntries  = @("app.exe")
+$AllowedRuntimeEntries  = @("node.exe")
+$AllowedFrontendEntries = @(".next", "node_modules", "public", ".env.local", "next.config.js", "package.json")
+# .next 中仅构建缓存/类型声明/追踪日志，运行期不需要
+$ExcludedNextEntries    = @("cache", "types", "diagnostics", "trace")
+
+# node_modules 缺失时仅安装生产依赖（hoisted 线性布局，无 pnpm 符号链接树，不含 devDependencies）。
+function Install-FrontendProdDependencies {
+    Write-Step "安装前端生产依赖（pnpm --prod, hoisted）"
+    New-Item -ItemType Directory -Force -Path $RuntimeFrontend | Out-Null
+    foreach ($f in @("package.json", "pnpm-lock.yaml")) {
+        Copy-Item -LiteralPath (Join-Path $FrontendDir $f) -Destination (Join-Path $RuntimeFrontend $f) -Force
+    }
+    $npmrc = Join-Path $RuntimeFrontend ".npmrc"
+    Set-Content -LiteralPath $npmrc -Value "node-linker=hoisted" -Encoding ASCII
+    Push-Location $RuntimeFrontend
+    try {
+        & pnpm install --prod --frozen-lockfile
+        if ($LASTEXITCODE -ne 0) { throw "pnpm install --prod 失败（退出码 $LASTEXITCODE）" }
+    } finally { Pop-Location }
+    # 安装期临时文件不进入安装包（package.json 保留供 next start 读取）
+    foreach ($f in @(".npmrc", "pnpm-lock.yaml", "node_modules/.modules.yaml")) {
+        Remove-Item -LiteralPath (Join-Path $RuntimeFrontend $f) -Force -ErrorAction SilentlyContinue
+    }
+    Write-Ok "前端生产依赖安装完成"
+}
+
+# 打包前内容校验：前端多余项自愈清理，后端/运行时出现意外文件直接失败。
+function Assert-RuntimeLayout {
+    Write-Step "校验安装包内容白名单"
+    foreach ($spec in @(
+        @{ Dir = $RuntimeBackend;  Allowed = $AllowedBackendEntries;  Prune = $false },
+        @{ Dir = $RuntimeNode;     Allowed = $AllowedRuntimeEntries;  Prune = $false },
+        @{ Dir = $RuntimeFrontend; Allowed = $AllowedFrontendEntries; Prune = $true }
+    )) {
+        if (-not (Test-Path -LiteralPath $spec.Dir)) { continue }
+        Get-ChildItem -LiteralPath $spec.Dir -Force | Where-Object { $spec.Allowed -notcontains $_.Name } | ForEach-Object {
+            if ($spec.Prune) {
+                Write-Warn2 "清理前端目录多余项: $($_.Name)"
+                Remove-Item -LiteralPath $_.FullName -Recurse -Force
+            } else {
+                throw "安装包内容校验失败: $($spec.Dir) 含非白名单条目 '$($_.Name)'，请清理后重试"
+            }
+        }
+    }
+
+    $nextDir = Join-Path $RuntimeFrontend ".next"
+    foreach ($name in $ExcludedNextEntries) {
+        $path = Join-Path $nextDir $name
+        if (Test-Path -LiteralPath $path) {
+            Write-Warn2 "清理 .next 多余项: $name"
+            Remove-Item -LiteralPath $path -Recurse -Force
+        }
+    }
+
+    # 运行残留检查（排除 node_modules）：日志 / pid / 真实 .env 不得进入安装包
+    $stray = Get-ChildItem -LiteralPath $RuntimeRoot -Recurse -Force -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -notmatch '[\\/]node_modules[\\/]' -and ($_.Extension -in @(".log", ".pid") -or $_.Name -eq ".env") }
+    if ($stray) {
+        throw ("安装包内容校验失败，发现运行残留文件：`n  - " + (($stray | ForEach-Object { $_.FullName }) -join "`n  - "))
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $RuntimeBackend "app.exe"))) { throw "缺少 backend/app.exe" }
+    if (-not (Test-Path -LiteralPath (Join-Path $RuntimeFrontend ".next/BUILD_ID"))) { throw "缺少前端构建产物 frontend/.next/BUILD_ID" }
+    if (-not (Test-Path -LiteralPath (Join-Path $RuntimeFrontend "node_modules/next/dist/bin/next"))) { throw "缺少 frontend/node_modules/next（start-frontend.ps1 依赖）" }
+    Write-Ok "安装包内容白名单校验通过"
+}
+
 # 1) 读取版本真相源
 $versionFile = Join-Path $ProjectRoot "VERSION"
 if (-not (Test-Path -LiteralPath $versionFile)) { throw "未找到版本源文件: $versionFile" }
-$Version = (Get-Content -LiteralPath $versionFile -Raw).Trim()
+$Version = if ($ReleaseVersion) { $ReleaseVersion.Trim().TrimStart("v") } else { (Get-Content -LiteralPath $versionFile -Raw).Trim() }
 if ([string]::IsNullOrWhiteSpace($Version)) { throw "VERSION 文件为空" }
 Write-Step "Inspect 安装包构建 — 版本 $Version"
 
@@ -165,7 +243,7 @@ if ($SkipFrontend) {
 
     Write-Step "组装前端产物到 InspectRuntime"
     if (-not (Test-Path -LiteralPath (Join-Path $RuntimeFrontend "node_modules"))) {
-        throw "缺少可移植前端依赖: $RuntimeFrontend\node_modules。`n该目录是版本无关的生产依赖（约 550MB），需先组装一次后再运行本脚本（参照既有 InspectRuntime 或用 pnpm 部署生产依赖至该目录）。"
+        Install-FrontendProdDependencies
     }
 
     # 复制 public 目录
@@ -181,8 +259,8 @@ if ($SkipFrontend) {
     $nextDst = Join-Path $RuntimeFrontend ".next"
     if (-not (Test-Path -LiteralPath $nextSrc)) { throw "前端产物缺失: $nextSrc" }
     if (Test-Path -LiteralPath $nextDst) { Remove-Item -LiteralPath $nextDst -Recurse -Force }
-    # 使用 robocopy 排除 cache 目录（比 Copy-Item 更高效）
-    $robocopyResult = & robocopy $nextSrc $nextDst /E /XD "cache" /NFL /NDL /NJH /NJS /NC /NS /NP 2>&1
+    # 使用 robocopy 排除 cache/types/diagnostics 目录与 trace 文件（比 Copy-Item 更高效）
+    $robocopyResult = & robocopy $nextSrc $nextDst /E /XD "cache" "types" "diagnostics" /XF "trace" /NFL /NDL /NJH /NJS /NC /NS /NP 2>&1
     $robocopyExitCode = $LASTEXITCODE
     if ($robocopyExitCode -gt 1) {
         Write-Warn2 "robocopy 复制 .next 时出现警告（退出码 $robocopyExitCode），回退使用 Copy-Item"
@@ -215,9 +293,20 @@ NEXT_PUBLIC_ENV=production
     Write-Ok "前端产物已更新（复用 node_modules，排除 .next/cache）+ .env.local 已生成"
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $RuntimeNode "node.exe"))) {
-    Write-Warn2 "未找到 $RuntimeNode\node.exe（安装机将回退系统 node）"
+$bundledNode = Join-Path $RuntimeNode "node.exe"
+if (-not (Test-Path -LiteralPath $bundledNode)) {
+    if ($NodeExe) {
+        if (-not (Test-Path -LiteralPath $NodeExe)) { throw "-NodeExe 指定的文件不存在: $NodeExe" }
+        New-Item -ItemType Directory -Force -Path $RuntimeNode | Out-Null
+        Copy-Item -LiteralPath $NodeExe -Destination $bundledNode -Force
+        Write-Ok "已内置 Node 运行时: $NodeExe"
+    } else {
+        Write-Warn2 "未找到 $bundledNode（安装机将回退系统 node）"
+    }
 }
+
+# 3.5) 打包前内容白名单校验（不依赖 ISCC，-SkipInstaller 同样执行）
+Assert-RuntimeLayout
 
 # 4) Inno Setup 打包（/D 覆盖 AppVersion）
 if ($SkipInstaller) {
