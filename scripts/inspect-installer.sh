@@ -62,6 +62,7 @@ main() {
     local REQUESTED_VERSION="latest"
     local MODE="auto"
     local KEEP_RELEASES="${KEEP_RELEASES:-2}"
+    local KEEP_BACKUPS="${KEEP_BACKUPS:-3}"
     local PG_DATA_DISK=""
     local SKIP_FIREWALL=false
     local SKIP_BACKUP=false
@@ -311,6 +312,7 @@ main() {
                              auto 检测 /opt/inspect/config/.env 不存在则安装，存在则升级
   --gh-proxy <URL>           GitHub 下载加速前缀（默认 https://ghfast.top/，传 '' 直连）
   --keep-releases <N>        升级成功后保留最近 N 个历史版本（默认 2，须为正整数）
+  --keep-backups <N>         升级成功后保留最近 N 份升级前数据库备份（默认 3，须为正整数）
   --pg-data-disk <设备>      首次安装时挂载独立 PostgreSQL 数据盘，如 /dev/sdb
   --skip-firewall            首次安装时跳过 ufw 防火墙配置
   --skip-backup              升级时跳过 pg_dump 升级前数据库备份
@@ -348,6 +350,9 @@ EOF
                 --keep-releases)
                     [[ $# -ge 2 && -n "${2:-}" ]] || die "--keep-releases 需要正整数参数"
                     KEEP_RELEASES="$2"; shift 2 ;;
+                --keep-backups)
+                    [[ $# -ge 2 && -n "${2:-}" ]] || die "--keep-backups 需要正整数参数"
+                    KEEP_BACKUPS="$2"; shift 2 ;;
                 --pg-data-disk)
                     [[ $# -ge 2 && -n "${2:-}" ]] || die "--pg-data-disk 需要块设备路径"
                     PG_DATA_DISK="$2"; shift 2 ;;
@@ -368,6 +373,9 @@ EOF
 
         is_positive_int "$KEEP_RELEASES" \
             || die "--keep-releases 必须为正整数（当前: ${KEEP_RELEASES}）"
+
+        is_positive_int "$KEEP_BACKUPS" \
+            || die "--keep-backups 必须为正整数（当前: ${KEEP_BACKUPS}）"
 
         if [[ -n "$GH_PROXY" && ! "$GH_PROXY" =~ ^https?://[^[:space:]]+$ ]]; then
             die "--gh-proxy 必须为 http:// 或 https:// 前缀（或传 '' 直连）: ${GH_PROXY}"
@@ -583,6 +591,43 @@ EOF
 
         if [[ $removed -gt 0 ]]; then
             dim "  已清理 ${removed} 个旧版本（保留当前版本及最近 ${keep} 个版本）"
+        fi
+    }
+
+    # 清理 $BACKUP_DIR 下的过期升级前快照：仅匹配 inspect-pre-upgrade-*.dump，绝不触碰每日备份 inspect_*.dump
+    cleanup_old_upgrade_backups() {
+        local keep="${1:-$KEEP_BACKUPS}"
+        is_positive_int "$keep" || return 0
+        [[ -d "$BACKUP_DIR" ]] || return 0
+
+        local f name
+        local -a candidates=()
+        for f in "$BACKUP_DIR"/inspect-pre-upgrade-*.dump; do
+            [[ -f "$f" ]] || continue
+            name="$(basename "$f")"
+            candidates+=("$name")
+        done
+        [[ ${#candidates[@]} -gt 0 ]] || return 0
+
+        local -a sorted=()
+        mapfile -t sorted < <(printf '%s\n' "${candidates[@]}" | LC_ALL=C sort -r)
+
+        local kept=0 removed=0
+        for name in "${sorted[@]}"; do
+            if [[ $kept -lt $keep ]]; then
+                kept=$((kept + 1))
+                continue
+            fi
+            if [[ "${DRY_RUN:-false}" == true ]]; then
+                dim "[dry-run] 清理历史升级备份: ${BACKUP_DIR}/${name}"
+            else
+                rm -f "${BACKUP_DIR}/${name}"
+                removed=$((removed + 1))
+            fi
+        done
+
+        if [[ $removed -gt 0 ]]; then
+            dim "  已清理 ${removed} 份旧升级备份（保留最近 ${keep} 份）"
         fi
     }
 
@@ -1318,6 +1363,8 @@ NGINXEOF
 ${APP_LOGS}/**/*.log {
     daily
     rotate 30
+    dateext
+    dateformat -%Y%m%d_%H%M%S
     compress
     delaycompress
     missingok
@@ -1332,7 +1379,7 @@ LOGROTATE
 #!/usr/bin/env bash
 set -euo pipefail
 BACKUP_DIR=${BACKUP_DIR}
-RETENTION_DAYS=30
+RETENTION_DAYS=7
 STAMP=\$(date +%Y%m%d_%H%M%S)
 
 mkdir -p "\$BACKUP_DIR"
@@ -1612,6 +1659,7 @@ BACKUPEOF
             dim "[dry-run] systemctl restart ${BACKEND_UNIT} && 校验 /health version=${ver}"
             dim "[dry-run] systemctl restart ${FRONTEND_UNIT}"
             cleanup_old_releases "$KEEP_RELEASES"
+            cleanup_old_upgrade_backups "$KEEP_BACKUPS"
             return 0
         fi
 
@@ -1645,6 +1693,7 @@ BACKUPEOF
         [[ "$fe_ok" == true ]] || warn "前端未在 40 秒内响应，请检查 journalctl -u ${FRONTEND_UNIT}"
 
         cleanup_old_releases "$KEEP_RELEASES"
+        cleanup_old_upgrade_backups "$KEEP_BACKUPS"
 
         step_banner "升级完成: ${OLD_VERSION} → ${ver}（用时 $(fmt_dur $(( SECONDS - START_TS )))）"
         dim "  当前软链: ${APP_CURRENT} -> $(readlink -f "$APP_CURRENT" 2>/dev/null || true)"

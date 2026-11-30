@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.30
   | sudo bash -s -- --domain inspect.example.com --version v1.1.30 --yes
 ```
 
-- `inspect-installer.sh` 为单文件自包含脚本（`--mode auto` 自动识别首次安装或原地升级），常用参数：`--domain`、`--version`、`--gh-proxy`、`--keep-releases`、`--pg-data-disk`、`--skip-firewall`、`--dry-run`、`--yes`。
+- `inspect-installer.sh` 为单文件自包含脚本（`--mode auto` 自动识别首次安装或原地升级），常用参数：`--domain`、`--version`、`--gh-proxy`、`--keep-releases`、`--keep-backups`、`--pg-data-disk`、`--skip-firewall`、`--dry-run`、`--yes`。
 - 首次执行前建议加 `--dry-run` 预演，不产生任何变更；CI 或 `curl | bash` 等无终端场景必须显式加 `--yes`。
 - 卸载：`sudo ./scripts/uninstall.sh` 停服务并保留数据库与备份，`--purge-data` 才彻底删除
   （需二次键入 DELETE 确认）。
@@ -107,7 +107,7 @@ sudo bash inspect-installer.sh --keep-releases 3 --yes   # 升级成功后保留
 
 - 版本号权威源为仓库根 `VERSION` 文件：发布新版本时先更新该文件并提交，打 `v*` tag 后由 `.github/workflows/release.yml` 构建双架构预编译 Release 产物（经 ldflags 注入后端 `/health`、经 `NEXT_PUBLIC_APP_VERSION` 注入前端）。
 - 升级前自动执行 `pg_dump` 备份到 `/opt/inspect/backups/postgres/`（`--skip-backup` 可跳过，
-  不建议在生产环境使用）；数据库结构变更由后端启动迁移自动完成。
+  不建议在生产环境使用），升级成功后默认保留最近 3 份升级前快照（可通过 `--keep-backups <N>` 调整）；每日定时备份默认保留 7 天；数据库结构变更由后端启动迁移自动完成。
 - 历史版本目录位于 `/opt/inspect/releases/<version>`，默认保留当前版本及最近 2 个历史版本（可通过 `--keep-releases <N>` 调整）；`/opt/inspect/config`、`/opt/inspect/data` 等配置与运行时数据目录不受影响。
 - 本地开发环境更新代码只需 `git pull` 后重启前后端服务。
 - 设备探测排障：页面上探测结果会直接附带失败原因；后端在 `LOG_LEVEL=debug` 下会记录每次探测的

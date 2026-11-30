@@ -79,6 +79,7 @@ if [[ $rc -eq 0 ]] \
     && grep -q -- '--version' <<<"$help_out" \
     && grep -q -- '--mode' <<<"$help_out" \
     && grep -q -- '--keep-releases' <<<"$help_out" \
+    && grep -q -- '--keep-backups' <<<"$help_out" \
     && grep -q -- '--skip-backup' <<<"$help_out"; then
     ok "--help 正常输出帮助信息且退出码 0"
 else
@@ -112,27 +113,27 @@ else
     {
         cat <<'EOF'
 DOMAIN=""; REQUESTED_VERSION="latest"; MODE="auto"; GH_PROXY="https://ghfast.top/"
-KEEP_RELEASES="2"; PG_DATA_DISK=""; SKIP_FIREWALL=false
+KEEP_RELEASES="2"; KEEP_BACKUPS="3"; PG_DATA_DISK=""; SKIP_FIREWALL=false
 SKIP_BACKUP=false; FORCE=false; DRY_RUN=false; ASSUME_YES=false; HELP=false
 die() { echo "DIE:$*"; exit 99; }
 EOF
         printf '%s\n%s\n%s\n%s\n' "$IPI_SRC" "$VD_SRC" "$PA_SRC" \
-            'parse_args --domain inspect.example.com --version v1.2.3 --mode upgrade --keep-releases 4 --gh-proxy "" --skip-backup --force --yes; echo "D=$DOMAIN V=$REQUESTED_VERSION M=$MODE K=$KEEP_RELEASES P=[$GH_PROXY] F=$FORCE"'
+            'parse_args --domain inspect.example.com --version v1.2.3 --mode upgrade --keep-releases 4 --keep-backups 5 --gh-proxy "" --skip-backup --force --yes; echo "D=$DOMAIN V=$REQUESTED_VERSION M=$MODE K=$KEEP_RELEASES B=$KEEP_BACKUPS P=[$GH_PROXY] F=$FORCE"'
     } >"$probe"
     out="$(bash "$probe" 2>&1)"; rc=$?
     rm -f "$probe"
-    if [[ $rc -eq 0 ]] && grep -q 'D=inspect.example.com V=v1.2.3 M=upgrade K=4 P=\[\] F=true' <<<"$out"; then
+    if [[ $rc -eq 0 ]] && grep -q 'D=inspect.example.com V=v1.2.3 M=upgrade K=4 B=5 P=\[\] F=true' <<<"$out"; then
         ok "parse_args 正确解析全部选项及空串 --gh-proxy"
     else
         ng "parse_args 正向解析异常" "rc=$rc out=$out"
     fi
 
-    for bad_args in "--keep-releases 0" "--keep-releases abc" "--mode bogus" "--domain ../evil" "--gh-proxy ftp://x" "--unknown"; do
+    for bad_args in "--keep-releases 0" "--keep-releases abc" "--keep-backups 0" "--keep-backups -1" "--keep-backups abc" "--mode bogus" "--domain ../evil" "--gh-proxy ftp://x" "--unknown"; do
         probe="$(mktemp)"
         {
             cat <<'EOF'
 DOMAIN=""; REQUESTED_VERSION="latest"; MODE="auto"; GH_PROXY="https://ghfast.top/"
-KEEP_RELEASES="2"; PG_DATA_DISK=""; SKIP_FIREWALL=false
+KEEP_RELEASES="2"; KEEP_BACKUPS="3"; PG_DATA_DISK=""; SKIP_FIREWALL=false
 SKIP_BACKUP=false; FORCE=false; DRY_RUN=false; ASSUME_YES=false; HELP=false
 die() { echo "DIE:$*"; exit 99; }
 EOF
@@ -211,6 +212,7 @@ printf '\n\033[36mRelease 下载校验、软链切换、回滚与清理\033[0m\n
 DVR_SRC="$(extract_fn download_and_verify_release)"
 SCS_SRC="$(extract_fn switch_current_symlink)"
 COR_SRC="$(extract_fn cleanup_old_releases)"
+COUB_SRC="$(extract_fn cleanup_old_upgrade_backups)"
 RB_SRC="$(extract_fn rollback_upgrade)"
 
 # 11. download_and_verify_release：SHA256 成功落盘 & 失败阻断 & 缺失核心文件阻断
@@ -483,6 +485,64 @@ EOF
     rm -rf "$workdir"
 fi
 
+# 13c. cleanup_old_upgrade_backups（仅清理升级前快照并保留最近 N 份，绝不触碰每日备份）
+if [[ -z "$COUB_SRC" ]]; then
+    ng "未能提取 cleanup_old_upgrade_backups()"
+else
+    workdir="$(mktemp -d)"
+    mkdir -p "$workdir/backups"
+    for ts in 20260101_010000 20260102_010000 20260103_010000 20260104_010000 20260105_010000; do
+        : >"$workdir/backups/inspect-pre-upgrade-${ts}.dump"
+    done
+    : >"$workdir/backups/inspect_20260101_023000.dump"
+
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+BACKUP_DIR="$workdir/backups"
+KEEP_BACKUPS=3
+DRY_RUN=true
+dim() { echo "\$*"; }
+EOF
+        printf '%s\n%s\n' "$IPI_SRC" "$COUB_SRC"
+        printf 'cleanup_old_upgrade_backups 3\n'
+    } >"$probe"
+    dry_out="$(bash "$probe" 2>&1)"
+    rm -f "$probe"
+    if grep -q '\[dry-run\]' <<<"$dry_out" \
+        && [[ -f "$workdir/backups/inspect-pre-upgrade-20260101_010000.dump" \
+        && -f "$workdir/backups/inspect-pre-upgrade-20260102_010000.dump" ]]; then
+        ok "cleanup_old_upgrade_backups 在 DRY_RUN=true 时仅打印不删除"
+    else
+        ng "cleanup_old_upgrade_backups DRY_RUN 行为异常" "$dry_out"
+    fi
+
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+BACKUP_DIR="$workdir/backups"
+KEEP_BACKUPS=3
+DRY_RUN=false
+dim() { :; }
+EOF
+        printf '%s\n%s\n' "$IPI_SRC" "$COUB_SRC"
+        printf 'cleanup_old_upgrade_backups 3\n'
+    } >"$probe"
+    bash "$probe" >/dev/null 2>&1
+    rm -f "$probe"
+    if [[ -f "$workdir/backups/inspect-pre-upgrade-20260105_010000.dump" \
+        && -f "$workdir/backups/inspect-pre-upgrade-20260104_010000.dump" \
+        && -f "$workdir/backups/inspect-pre-upgrade-20260103_010000.dump" \
+        && ! -e "$workdir/backups/inspect-pre-upgrade-20260102_010000.dump" \
+        && ! -e "$workdir/backups/inspect-pre-upgrade-20260101_010000.dump" \
+        && -f "$workdir/backups/inspect_20260101_023000.dump" ]]; then
+        ok "cleanup_old_upgrade_backups 仅保留最近 3 份升级快照并完好保留每日备份"
+    else
+        ng "cleanup_old_upgrade_backups 清理结果异常" "$(ls -1 "$workdir/backups")"
+    fi
+    rm -rf "$workdir"
+fi
+
 # 14. confirm 非 TTY 拒绝防 SIGTTIN（inspect-installer.sh 与 uninstall.sh）
 CF_SRC="$(extract_fn confirm)"
 UCF_SRC="$(extract_uninstall_fn confirm)"
@@ -539,6 +599,15 @@ if ! grep -qiE 'prometheus|grafana' "$TARGET" && ! grep -qiE 'prometheus|grafana
 else
     ng "inspect-installer.sh 或 uninstall.sh 仍残留 prometheus / grafana 引用"
 fi
+
+grep -q 'RETENTION_DAYS=7' "$TARGET" \
+    && ok "backup-db.sh 模板默认每日备份保留天数已设为 RETENTION_DAYS=7" \
+    || ng "backup-db.sh 模板缺少 RETENTION_DAYS=7"
+
+grep -qE '^\s*dateext\s*$' "$TARGET" \
+    && grep -qE '^\s*dateformat -%Y%m%d_%H%M%S\s*$' "$TARGET" \
+    && ok "logrotate 模板已启用 dateext 与 dateformat -%Y%m%d_%H%M%S" \
+    || ng "logrotate 模板缺少 dateext 或 dateformat -%Y%m%d_%H%M%S"
 
 printf '\n'
 if [[ "$FAIL" -gt 0 ]]; then

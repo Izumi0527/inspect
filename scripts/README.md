@@ -68,14 +68,14 @@ curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/insp
 sudo ./scripts/inspect-installer.sh --version v1.2.0 --yes
 sudo ./scripts/inspect-installer.sh --dry-run
 sudo ./scripts/inspect-installer.sh --force --yes
-sudo ./scripts/inspect-installer.sh --keep-releases 3 --yes
+sudo ./scripts/inspect-installer.sh --keep-releases 3 --keep-backups 3 --yes
 sudo ./scripts/inspect-installer.sh --skip-backup --yes   # 跳过升级前 pg_dump 备份（不建议生产使用）
 ```
 
 ### 升级、回滚与版本清理机制
 
 - **版本切换与自动回滚**：解压目标 Release 至 `/opt/inspect/releases/<version>` 后原子切换 `/opt/inspect/current` 软链，重启服务并校验 `/health` 返回版本号是否与目标一致；若重启或健康检查/版本断言失败，自动将 `/opt/inspect/current` 切回上一版本、还原 systemd 单元并重启恢复服务。`.env`、`credentials.txt` 与数据库全程保留。
-- **版本清理（`--keep-releases <N>`）**：升级成功后自动清理 `/opt/inspect/releases/` 下的过期版本目录，默认保留当前软链指向版本及最近 `2` 个历史版本（须为正整数）。
+- **版本与备份清理（`--keep-releases <N>` / `--keep-backups <N>`）**：升级成功后自动清理 `/opt/inspect/releases/` 下的过期版本目录，默认保留当前软链指向版本及最近 `2` 个历史版本（须为正整数）；同时清理 `/opt/inspect/backups/postgres/` 下的过期升级前快照 `inspect-pre-upgrade-*.dump`，默认保留最近 `3` 份（不触碰每日定时备份 `inspect_*.dump`，每日备份默认保留 `7` 天）。
 - **加速与直连**：国内网络默认使用 `GH_PROXY=https://ghfast.top/` 加速 GitHub 下载，可通过 `--gh-proxy ''` 直连 GitHub。
 - **全部逻辑包在 `main()` 内、最后一行才调用**，避免 `curl | bash` 未完整下载即执行到一半；无控制终端或后台进程组场景需显式传入 `--yes`。
 
