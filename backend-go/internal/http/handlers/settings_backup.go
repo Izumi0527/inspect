@@ -61,6 +61,7 @@ func (h SettingsHandler) UpdateBackupConfig(c echo.Context) error {
 		BackupTime:        readStringWithDefault(payload, "backupTime", "backup_time", "02:00"),
 		RetentionDays:     readIntWithDefault(payload, "retentionDays", "retention_days", 30),
 		BackupPath:        readStringWithDefault(payload, "backupPath", "backup_path", "data/backups"),
+		IncludeDevices:    readBoolWithDefault(payload, "includeDevices", "include_devices", true),
 		IncludeDatabase:   readBoolWithDefault(payload, "includeDatabase", "include_database", true),
 		IncludeFiles:      readBoolWithDefault(payload, "includeFiles", "include_files", false),
 		CompressBackup:    readBoolWithDefault(payload, "compressBackup", "compress_backup", true),
@@ -73,6 +74,10 @@ func (h SettingsHandler) UpdateBackupConfig(c echo.Context) error {
 	}
 
 	if err := h.Service.UpdateBackupConfig(c.Request().Context(), config, updatedBy); err != nil {
+		var valErr settings.ValidationError
+		if errors.As(err, &valErr) {
+			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		}
 		var notImpl settings.NotImplementedError
 		if errors.As(err, &notImpl) {
 			return echo.NewHTTPError(http.StatusNotImplemented, err.Error())
@@ -138,8 +143,14 @@ func (h SettingsHandler) createBackupInternal(c echo.Context) error {
 	payload := map[string]interface{}{}
 	_ = c.Bind(&payload)
 
-	includeDatabase := readBoolWithDefault(payload, "includeDatabase", "include_database", true)
-	includeFiles := readBoolWithDefault(payload, "includeFiles", "include_files", false)
+	cfg, _ := h.Service.GetBackupConfig(c.Request().Context())
+	includeDevices := readBoolWithDefault(payload, "includeDevices", "include_devices", cfg.IncludeDevices)
+	includeDatabase := readBoolWithDefault(payload, "includeDatabase", "include_database", cfg.IncludeDatabase)
+	includeFiles := readBoolWithDefault(payload, "includeFiles", "include_files", cfg.IncludeFiles)
+	var compressPtr *bool
+	if compressVal, ok := readBool(payload, "compressBackup", "compress_backup"); ok {
+		compressPtr = &compressVal
+	}
 	description := readString(payload, "description")
 	var descPtr *string
 	if strings.TrimSpace(description) != "" {
@@ -152,8 +163,19 @@ func (h SettingsHandler) createBackupInternal(c echo.Context) error {
 		createdBy = user.ID
 	}
 
-	record, err := h.Service.CreateBackup(c.Request().Context(), includeDatabase, includeFiles, descPtr, createdBy)
+	record, err := h.Service.CreateBackupWithOptions(c.Request().Context(), settings.CreateBackupOptions{
+		IncludeDevices:  includeDevices,
+		IncludeDatabase: includeDatabase,
+		IncludeFiles:    includeFiles,
+		CompressBackup:  compressPtr,
+		Description:     descPtr,
+		CreatedBy:       createdBy,
+	})
 	if err != nil {
+		var valErr settings.ValidationError
+		if errors.As(err, &valErr) {
+			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		}
 		var notImpl settings.NotImplementedError
 		if errors.As(err, &notImpl) {
 			return echo.NewHTTPError(http.StatusNotImplemented, err.Error())
@@ -186,11 +208,15 @@ func (h SettingsHandler) restoreBackupInternal(c echo.Context, backupID string) 
 		backupID = readString(payload, "backup_id", "backupId")
 	}
 
-	restoreDatabase := readBoolWithDefault(payload, "restoreDatabase", "restore_database", false)
+	restoreSettings := readBoolWithDefault(payload, "restoreSettings", "restore_settings", true)
+	restoreDevices := readBoolWithDefault(payload, "restoreDevices", "restore_devices", false)
 	restoreFiles := readBoolWithDefault(payload, "restoreFiles", "restore_files", false)
 
 	if strings.TrimSpace(backupID) == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "backup_id is required")
+	}
+	if !restoreSettings && !restoreDevices && !restoreFiles {
+		return echo.NewHTTPError(http.StatusBadRequest, "请至少选择一个要恢复的模块")
 	}
 
 	user, _ := requirePermission(c, h.Auth, "")
@@ -199,9 +225,20 @@ func (h SettingsHandler) restoreBackupInternal(c echo.Context, backupID string) 
 		updatedBy = user.ID
 	}
 
-	if err := h.Service.RestoreBackup(c.Request().Context(), backupID, restoreDatabase, restoreFiles, updatedBy); err != nil {
+	summary, err := h.Service.RestoreBackupWithOptions(c.Request().Context(), settings.RestoreBackupOptions{
+		BackupID:        backupID,
+		RestoreSettings: restoreSettings,
+		RestoreDevices:  restoreDevices,
+		RestoreFiles:    restoreFiles,
+		UpdatedBy:       updatedBy,
+	})
+	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return echo.NewHTTPError(http.StatusNotFound, "备份不存在")
+		}
+		var valErr settings.ValidationError
+		if errors.As(err, &valErr) {
+			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
 		var notImpl settings.NotImplementedError
 		if errors.As(err, &notImpl) {
@@ -210,7 +247,11 @@ func (h SettingsHandler) restoreBackupInternal(c echo.Context, backupID string) 
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 
-	return c.JSON(http.StatusOK, map[string]interface{}{"success": true, "message": "备份恢复完成"})
+	return c.JSON(http.StatusOK, map[string]interface{}{
+		"success": true,
+		"message": "备份恢复完成",
+		"summary": summary,
+	})
 }
 
 func (h SettingsHandler) DeleteBackup(c echo.Context) error {
@@ -284,7 +325,28 @@ func (h SettingsHandler) ValidateBackup(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, "备份校验失败")
 	}
 
+	if issues == nil {
+		issues = []string{}
+	}
 	return c.JSON(http.StatusOK, map[string]interface{}{"valid": valid, "issues": issues})
+}
+
+func (h SettingsHandler) CleanupExpiredBackups(c echo.Context) error {
+	if h.Service == nil {
+		return echo.NewHTTPError(http.StatusServiceUnavailable, "settings service not configured")
+	}
+	if _, err := requirePermission(c, h.Auth, "system:config"); err != nil {
+		return err
+	}
+
+	deletedCount, freedBytes, err := h.Service.PurgeExpiredBackups(c.Request().Context())
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "清理过期备份失败")
+	}
+	return c.JSON(http.StatusOK, map[string]interface{}{
+		"deletedCount": deletedCount,
+		"freedBytes":   freedBytes,
+	})
 }
 
 func (h SettingsHandler) ImportBackupFile(c echo.Context) error {

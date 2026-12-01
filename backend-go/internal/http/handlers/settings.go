@@ -55,6 +55,7 @@ func (h SettingsHandler) Register(group *echo.Group) {
 
 	group.POST("/settings/backup/:backup_id/restore", h.RestoreBackupAlias)
 	group.POST("/settings/backup/:backup_id/validate", h.ValidateBackup)
+	group.POST("/settings/backup/cleanup", h.CleanupExpiredBackups)
 	group.POST("/settings/backup", h.CreateBackupAlias)
 
 	group.GET("/settings/monitoring/current", h.GetCurrentMonitoring)

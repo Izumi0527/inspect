@@ -100,6 +100,8 @@ type App struct {
 
 	InspectionSchedulerCancel context.CancelFunc
 	InspectionSchedulerDone   <-chan struct{}
+	StartupTasksCancel        context.CancelFunc
+	StartupTasksDone          <-chan struct{}
 }
 
 func New() (*App, error) {
@@ -189,14 +191,6 @@ func New() (*App, error) {
 
 	inspectionService := inspection.NewService(dbConn, log).WithNotifier(wsManager)
 
-	// 为历史巡检记录回填执行批次标识（幂等，仅处理 batch_id 为空的行）。
-	// 失败不阻塞启动：执行历史仍按「策略+名称+精确创建时间」查询时归并兜底。
-	if backfilled, err := inspectionService.BackfillLegacyBatchIDs(context.Background()); err != nil {
-		log.Warn("巡检执行批次历史数据回填失败，执行历史将按查询时归并兜底", zap.Error(err))
-	} else if backfilled > 0 {
-		log.Info("已为历史巡检记录回填执行批次标识", zap.Int64("rows", backfilled))
-	}
-
 	// 初始化设备凭据加密器（CREDENTIAL_ENC_KEY 回退 SECRET_KEY，经 HKDF 派生独立子密钥）。
 	// 未配置密钥时：开发模式降级为明文并告警；生产模式拒绝启动（fail-closed）。
 	if master := strings.TrimSpace(cfg.CredentialEncKey); master != "" {
@@ -228,41 +222,6 @@ func New() (*App, error) {
 
 	reportService := reports.NewService(dbConn, log).WithNotifier(wsManager)
 
-	// 为历史巡检报告回填 device_ids（幂等，仅处理缺失的行）。
-	// 失败不阻塞启动：只影响报表列表「参数范围」的设备数展示。
-	if backfilled, err := reportService.BackfillInspectionReportDeviceIDs(context.Background()); err != nil {
-		log.Warn("巡检报告设备范围历史数据回填失败，报表列表将不展示这些报告的设备数", zap.Error(err))
-	} else if backfilled > 0 {
-		log.Info("已为历史巡检报告回填设备范围", zap.Int64("rows", backfilled))
-	}
-
-	// 为快照机制上线前、设备仍存在的历史巡检补设备快照（幂等）。失败不阻塞启动：
-	// 只影响这些设备日后被删除时，其历史报告能否还原设备身份。
-	if snapshotted, err := deviceService.BackfillInspectionDeviceSnapshots(context.Background()); err != nil {
-		log.Warn("历史巡检设备快照回填失败", zap.Error(err))
-	} else if snapshotted > 0 {
-		log.Info("已为历史巡检回填设备快照", zap.Int64("rows", snapshotted))
-	}
-
-	// 摘掉删设备时残留在巡检策略里的设备 ID（幂等）。失败不阻塞启动：只影响编辑弹窗
-	// 显示「设备-N」、执行时给已删设备建出失败巡检，下次删设备时也会顺带清理。
-	if pruned, err := deviceService.PruneDeletedDevicesFromStrategies(context.Background()); err != nil {
-		log.Warn("清理巡检策略中已删除设备的引用失败", zap.Error(err))
-	} else if pruned > 0 {
-		log.Info("已清理巡检策略中已删除设备的引用", zap.Int64("strategies", pruned))
-	}
-
-	// 清掉删设备时残留在监控表里的指标与接口清单（幂等）。失败不阻塞启动：只影响监控中心
-	// 「全部设备」视图是否还会画出已删设备的曲线、统计卡是否混入其样本；之后删设备会当场清理。
-	// 同步执行与上面三条回填一致，保证 HTTP 服务可用前清完；孤儿查询要读完两张 hypertable 的
-	// device_id 索引，大部署上有可感知耗时，故记录耗时便于运维定位启动变慢的原因。
-	purgeStartedAt := time.Now()
-	if purged, err := deviceService.PurgeOrphanMonitoringData(context.Background()); err != nil {
-		log.Warn("清理已删除设备残留的监控数据失败", zap.Error(err), zap.Duration("elapsed", time.Since(purgeStartedAt)))
-	} else if purged > 0 {
-		log.Info("已清理已删除设备残留的监控数据", zap.Int64("devices", purged), zap.Duration("elapsed", time.Since(purgeStartedAt)))
-	}
-
 	reportHandler := handlers.ReportsHandler{
 		Service:   reportService,
 		Auth:      authService,
@@ -271,13 +230,6 @@ func New() (*App, error) {
 
 	// 提前创建 settingsService：inspection/scheduler/alerts 通用依赖
 	settingsService := settings.NewService(dbConn, redisClient, cfg, log)
-
-	// 清理旧版安全策略页写入、后端从未消费的 MFA/OAuth 配置残留（幂等，失败不阻塞启动）。
-	if removed, err := settingsService.PurgeLegacySecuritySettings(context.Background()); err != nil {
-		log.Warn("清理遗留安全策略配置失败", zap.Error(err))
-	} else if removed > 0 {
-		log.Info("已清理遗留安全策略配置行", zap.Int64("rows", removed))
-	}
 
 	// 自助改密复用 settings 的改密逻辑（含密码策略、清除强制改密标志、登出会话）。
 	authHandler.Settings = settingsService
@@ -421,6 +373,16 @@ func New() (*App, error) {
 		&knowledgeHandler,
 	)
 
+	startupTasksCtx, startupTasksCancel := context.WithCancel(context.Background())
+	startupTasksDone := startStartupMaintenanceTasks(
+		startupTasksCtx,
+		log,
+		inspectionService,
+		reportService,
+		deviceService,
+		settingsService,
+	)
+
 	return &App{
 		Config:                    cfg,
 		Logger:                    log,
@@ -432,7 +394,87 @@ func New() (*App, error) {
 		Syslog:                    syslogReceiver,
 		InspectionSchedulerCancel: inspectionSchedulerCancel,
 		InspectionSchedulerDone:   inspectionSchedulerDone,
+		StartupTasksCancel:        startupTasksCancel,
+		StartupTasksDone:          startupTasksDone,
 	}, nil
+}
+
+// startStartupMaintenanceTasks 在独立后台协程中串行执行幂等的历史数据回填与残留清理，
+// 避免扫描 TimescaleDB 压缩 hypertable 等耗时操作阻塞 HTTP 监听端口与 /health 健康检查。
+func startStartupMaintenanceTasks(
+	ctx context.Context,
+	log *zap.Logger,
+	inspectionService *inspection.Service,
+	reportService *reports.Service,
+	deviceService *devices.Service,
+	settingsService *settings.Service,
+) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if ctx.Err() != nil {
+			return
+		}
+		if backfilled, err := inspectionService.BackfillLegacyBatchIDs(ctx); err != nil {
+			if ctx.Err() == nil && log != nil {
+				log.Warn("巡检执行批次历史数据回填失败，执行历史将按查询时归并兜底", zap.Error(err))
+			}
+		} else if backfilled > 0 && log != nil {
+			log.Info("已为历史巡检记录回填执行批次标识", zap.Int64("rows", backfilled))
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if backfilled, err := reportService.BackfillInspectionReportDeviceIDs(ctx); err != nil {
+			if ctx.Err() == nil && log != nil {
+				log.Warn("巡检报告设备范围历史数据回填失败，报表列表将不展示这些报告的设备数", zap.Error(err))
+			}
+		} else if backfilled > 0 && log != nil {
+			log.Info("已为历史巡检报告回填设备范围", zap.Int64("rows", backfilled))
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if snapshotted, err := deviceService.BackfillInspectionDeviceSnapshots(ctx); err != nil {
+			if ctx.Err() == nil && log != nil {
+				log.Warn("历史巡检设备快照回填失败", zap.Error(err))
+			}
+		} else if snapshotted > 0 && log != nil {
+			log.Info("已为历史巡检回填设备快照", zap.Int64("rows", snapshotted))
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if pruned, err := deviceService.PruneDeletedDevicesFromStrategies(ctx); err != nil {
+			if ctx.Err() == nil && log != nil {
+				log.Warn("清理巡检策略中已删除设备的引用失败", zap.Error(err))
+			}
+		} else if pruned > 0 && log != nil {
+			log.Info("已清理巡检策略中已删除设备的引用", zap.Int64("strategies", pruned))
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		purgeStartedAt := time.Now()
+		if purged, err := deviceService.PurgeOrphanMonitoringData(ctx); err != nil {
+			if ctx.Err() == nil && log != nil {
+				log.Warn("清理已删除设备残留的监控数据失败", zap.Error(err), zap.Duration("elapsed", time.Since(purgeStartedAt)))
+			}
+		} else if purged > 0 && log != nil {
+			log.Info("已清理已删除设备残留的监控数据", zap.Int64("devices", purged), zap.Duration("elapsed", time.Since(purgeStartedAt)))
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if removed, err := settingsService.PurgeLegacySecuritySettings(ctx); err != nil {
+			if ctx.Err() == nil && log != nil {
+				log.Warn("清理遗留安全策略配置失败", zap.Error(err))
+			}
+		} else if removed > 0 && log != nil {
+			log.Info("已清理遗留安全策略配置行", zap.Int64("rows", removed))
+		}
+	}()
+	return done
 }
 
 func (a *App) Start() error {
@@ -490,9 +532,19 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.InspectionSchedulerCancel != nil {
 		a.InspectionSchedulerCancel()
 	}
+	if a.StartupTasksCancel != nil {
+		a.StartupTasksCancel()
+	}
 	if a.InspectionSchedulerDone != nil {
 		select {
 		case <-a.InspectionSchedulerDone:
+		case <-shutdownCtx.Done():
+			return shutdownCtx.Err()
+		}
+	}
+	if a.StartupTasksDone != nil {
+		select {
+		case <-a.StartupTasksDone:
 		case <-shutdownCtx.Done():
 			return shutdownCtx.Err()
 		}

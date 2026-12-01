@@ -1,13 +1,14 @@
 'use client'
 
+import { useCallback } from 'react'
 import { useBackupManagement } from '../../hooks/useBackupManagement'
 import { BackupConfigSection } from './BackupConfigSection'
 import { BackupHistorySection } from './BackupHistorySection'
 import { Skeleton } from '@/components/ui/skeleton'
 import { AlertCircle } from 'lucide-react'
 import { toast } from 'react-hot-toast'
-import { useCallback } from 'react'
 import { useSettingsTabCapabilities } from '@/features/settings/hooks/useSettingsTabCapabilities'
+import type { CreateBackupRequest, RestoreBackupRequest } from '@/features/settings/types/backup.types'
 
 export function BackupManagement() {
   const {
@@ -20,6 +21,9 @@ export function BackupManagement() {
     isCreating,
     isRestoring,
     isDeleting,
+    isCleaning = false,
+    downloadingId = null,
+    validatingId = null,
     isDirty,
     error,
     updateConfig,
@@ -29,9 +33,10 @@ export function BackupManagement() {
     restoreBackup,
     deleteBackup,
     downloadBackup,
+    validateBackup,
+    cleanupExpired,
   } = useBackupManagement()
 
-  // 处理保存操作
   const handleSave = useCallback(async () => {
     try {
       await saveAll()
@@ -41,13 +46,10 @@ export function BackupManagement() {
     }
   }, [saveAll])
 
-  // 处理重置操作
   const handleReset = useCallback(() => {
     resetAll()
     toast.success('已重置为服务器配置')
   }, [resetAll])
-
-  const isBusy = isSaving || isCreating || isRestoring || isDeleting
 
   useSettingsTabCapabilities('backup', {
     dirty: isDirty,
@@ -55,28 +57,20 @@ export function BackupManagement() {
     blockLeave: Boolean(isDirty || isRestoring),
   })
 
-  // 处理创建备份
-  const handleCreateBackup = useCallback(async () => {
-    await createBackup({
-      includeDatabase: config.includeDatabase,
-      includeFiles: false,
-      description: '手动创建的备份',
-    })
-  }, [createBackup, config.includeDatabase])
+  const handleCreateBackup = useCallback(
+    async (request: CreateBackupRequest) => {
+      return createBackup(request)
+    },
+    [createBackup]
+  )
 
-  // 处理恢复备份
   const handleRestoreBackup = useCallback(
-    async (backupId: string) => {
-      await restoreBackup({
-        backupId,
-        restoreDatabase: false,
-        restoreFiles: false,
-      })
+    async (request: RestoreBackupRequest) => {
+      return restoreBackup(request)
     },
     [restoreBackup]
   )
 
-  // 加载状态
   if (isLoading) {
     return (
       <div className="space-y-4 p-4">
@@ -86,17 +80,16 @@ export function BackupManagement() {
     )
   }
 
-  // 错误状态
   if (error) {
     return (
       <div className="p-6">
-        <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-6 flex items-start space-x-4">
-          <AlertCircle className="w-6 h-6 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
+        <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-6 flex items-start space-x-4">
+          <AlertCircle className="w-6 h-6 text-destructive flex-shrink-0 mt-0.5" />
           <div>
-            <h3 className="text-lg font-semibold text-red-900 dark:text-red-200 mb-2">
+            <h3 className="text-lg font-semibold text-foreground mb-2">
               加载配置失败
             </h3>
-            <p className="text-sm text-red-700 dark:text-red-300">
+            <p className="text-sm text-muted-foreground">
               {(error as Error).message || '无法连接到服务器，请检查网络连接或稍后重试'}
             </p>
           </div>
@@ -105,7 +98,6 @@ export function BackupManagement() {
     )
   }
 
-  // 正常显示
   return (
     <div className="p-4">
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] xl:items-start">
@@ -113,8 +105,7 @@ export function BackupManagement() {
           data={config}
           onChange={updateConfig}
           actions={{
-            // 兼容旧行为：忙碌中禁用保存/重置，但仅保存时显示“保存中...”
-            isDirty: isDirty && !isBusy,
+            isDirty: isDirty && !isSaving && !isRestoring,
             isSaving,
             onSave: handleSave,
             onReset: handleReset,
@@ -122,27 +113,33 @@ export function BackupManagement() {
         />
 
         <BackupHistorySection
+          config={config}
           backups={backups}
           totalCount={totalCount}
           diskUsage={diskUsage}
           isCreating={isCreating}
+          isRestoring={isRestoring}
           isDeleting={isDeleting}
+          isCleaning={isCleaning}
+          downloadingId={downloadingId}
+          validatingId={validatingId}
           onCreateBackup={handleCreateBackup}
           onDownloadBackup={downloadBackup}
+          onValidateBackup={validateBackup}
           onRestoreBackup={handleRestoreBackup}
           onDeleteBackup={deleteBackup}
+          onCleanupExpired={cleanupExpired}
         />
       </div>
 
-      {/* 恢复中的全局提示 */}
       {isRestoring && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-card border border-border rounded-lg p-6 max-w-sm mx-4">
             <div className="flex items-center space-x-3">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 dark:border-blue-400"></div>
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
               <div>
                 <h3 className="text-lg font-semibold text-foreground">正在恢复备份...</h3>
-                <p className="text-sm text-muted-foreground mt-1">请勿关闭或刷新页面，恢复完成后页面将自动刷新</p>
+                <p className="text-sm text-muted-foreground mt-1">正在恢复所选模块，请勿关闭页面</p>
               </div>
             </div>
           </div>

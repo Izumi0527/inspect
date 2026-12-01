@@ -4,46 +4,47 @@ import type {
   BackupManagementResponse,
   BackupRecord,
   BackupStats,
-  UpdateBackupConfigRequest,
+  CleanupExpiredBackupsResponse,
   CreateBackupRequest,
   RestoreBackupRequest,
+  RestoreBackupResponse,
+  UpdateBackupConfigRequest,
+  ValidateBackupResponse,
 } from '../types/backup.types'
 
 /**
  * 备份管理 API
- * 提供备份配置、历史记录、创建、恢复、删除、下载等功能
+ * 提供备份配置、历史记录、创建、恢复、校验、清理、删除、下载等功能
  */
 export const backupApi = {
   /**
    * 获取备份管理数据（配置 + 历史记录 + 磁盘使用情况）
    */
   getBackupManagement: async (): Promise<BackupManagementResponse> => {
-    const response = await httpClient.get<BackupManagementResponse>('/settings/backup/management')
-    return response
+    return httpClient.get<BackupManagementResponse>('/settings/backup/management')
   },
 
   /**
    * 获取备份配置
    */
   getBackupConfig: async (): Promise<BackupConfig> => {
-    const response = await httpClient.get<BackupConfig>('/settings/backup/config')
-    return response
+    return httpClient.get<BackupConfig>('/settings/backup/config')
   },
 
   /**
    * 更新备份配置
    */
   updateBackupConfig: async (data: UpdateBackupConfigRequest): Promise<void> => {
-    // 后端已使用 camelCase，直接发送
     await httpClient.put('/settings/backup/config', data)
   },
 
   /**
    * 获取备份历史记录
-   * @param page 页码（从1开始）
-   * @param pageSize 每页数量
    */
-  getBackupHistory: async (page: number = 1, pageSize: number = 20): Promise<{
+  getBackupHistory: async (
+    page: number = 1,
+    pageSize: number = 20
+  ): Promise<{
     backups: BackupRecord[]
     totalCount: number
   }> => {
@@ -63,28 +64,43 @@ export const backupApi = {
   /**
    * 创建备份（手动备份）
    */
-  createBackup: async (request: CreateBackupRequest = {}): Promise<BackupRecord> => {
-    const snakeCaseData = {
-      include_database: request.includeDatabase,
-      include_files: request.includeFiles,
-      description: request.description,
+  createBackup: async (request: CreateBackupRequest): Promise<BackupRecord> => {
+    const payload = {
+      includeDevices: request.includeDevices,
+      includeFiles: request.includeFiles,
+      includeDatabase: request.includeDatabase,
+      description: request.description?.trim() ? request.description.trim() : undefined,
     }
 
-    const response = await httpClient.post<BackupRecord>('/settings/backup/create', snakeCaseData)
-    return response
+    return httpClient.post<BackupRecord>('/settings/backup/create', payload)
   },
 
   /**
    * 恢复备份
    */
-  restoreBackup: async (request: RestoreBackupRequest): Promise<void> => {
-    const snakeCaseData = {
-      backup_id: request.backupId,
-      restore_database: request.restoreDatabase,
-      restore_files: request.restoreFiles,
+  restoreBackup: async (request: RestoreBackupRequest): Promise<RestoreBackupResponse> => {
+    const payload = {
+      backupId: request.backupId,
+      restoreSettings: request.restoreSettings,
+      restoreDevices: request.restoreDevices,
+      restoreFiles: request.restoreFiles,
     }
 
-    await httpClient.post('/settings/backup/restore', snakeCaseData)
+    return httpClient.post<RestoreBackupResponse>('/settings/backup/restore', payload)
+  },
+
+  /**
+   * 校验备份完整性（SHA256 与归档条目校验）
+   */
+  validateBackup: async (backupId: string): Promise<ValidateBackupResponse> => {
+    return httpClient.post<ValidateBackupResponse>(`/settings/backup/${backupId}/validate`)
+  },
+
+  /**
+   * 清理已过期的自动清理备份
+   */
+  cleanupExpiredBackups: async (): Promise<CleanupExpiredBackupsResponse> => {
+    return httpClient.post<CleanupExpiredBackupsResponse>('/settings/backup/cleanup')
   },
 
   /**
@@ -96,10 +112,11 @@ export const backupApi = {
 
   /**
    * 下载备份文件
-   * ✅ 兼容前后端分离部署：使用 NEXT_PUBLIC_API_URL 走后端绝对地址
    */
   downloadBackup: async (backupId: string, fileName: string): Promise<void> => {
-    const response = await authorizedDownload(`${getApiOrigin()}${API_PREFIX}/settings/backup/${backupId}/download`)
+    const response = await authorizedDownload(
+      `${getApiOrigin()}${API_PREFIX}/settings/backup/${backupId}/download`
+    )
 
     if (!response.ok) {
       throw new Error('下载备份文件失败')
@@ -107,13 +124,13 @@ export const backupApi = {
 
     const blob = await response.blob()
     const url = window.URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = fileName
-    document.body.appendChild(a)
-    a.click()
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = fileName
+    document.body.appendChild(anchor)
+    anchor.click()
     window.URL.revokeObjectURL(url)
-    document.body.removeChild(a)
+    document.body.removeChild(anchor)
   },
 
   /**
@@ -143,7 +160,6 @@ export const backupApi = {
    * 批量保存所有配置（备份配置）
    */
   saveAll: async (config: BackupConfig): Promise<void> => {
-    // 后端已使用 camelCase，直接发送
     await httpClient.put('/settings/backup/config', config)
   },
 }

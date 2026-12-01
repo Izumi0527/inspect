@@ -13,12 +13,22 @@ import (
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
 // defaultBackupRoot 为备份文件允许的根目录（相对工作目录）。可由只读环境变量
 // INSPECT_BACKUP_ROOT 覆盖。所有备份路径必须解析到该根目录内。
 const defaultBackupRoot = "data/backups"
+
+// ValidationError 表示备份配置或恢复参数校验失败（handler 映射为 HTTP 400）。
+type ValidationError struct {
+	Message string
+}
+
+func (e ValidationError) Error() string {
+	return e.Message
+}
 
 func backupRootDir() string {
 	if v := strings.TrimSpace(os.Getenv("INSPECT_BACKUP_ROOT")); v != "" {
@@ -60,18 +70,20 @@ func (s *Service) GetBackupConfig(ctx context.Context) (BackupConfig, error) {
 		BackupTime:        s.getSettingString(ctx, "backup.time", "02:00"),
 		RetentionDays:     s.getSettingInt(ctx, "backup.retention_days", 30),
 		BackupPath:        s.getSettingString(ctx, "backup.path", filepath.ToSlash(filepath.Clean("data/backups"))),
+		IncludeDevices:    s.getSettingBool(ctx, "backup.include_devices", true),
 		IncludeDatabase:   s.getSettingBool(ctx, "backup.include_database", true),
-		// 当前版本未实现文件备份/恢复能力：对外强制回显为 false，避免误导。
-		IncludeFiles:   false,
-		CompressBackup: s.getSettingBool(ctx, "backup.compress_backup", true),
+		IncludeFiles:      s.getSettingBool(ctx, "backup.include_files", false),
+		CompressBackup:    s.getSettingBool(ctx, "backup.compress_backup", true),
 	}
 	return cfg, nil
 }
 
 func (s *Service) UpdateBackupConfig(ctx context.Context, cfg BackupConfig, updatedBy string) error {
-	// 当前版本未实现文件备份/恢复能力：禁止写入“假能力”配置，避免后续误用。
-	if cfg.IncludeFiles {
-		return NotImplementedError{Message: "暂不支持文件备份/恢复：当前版本仅支持系统配置(settings)与可选数据库快照"}
+	if cfg.RetentionDays < 1 || cfg.RetentionDays > 365 {
+		return ValidationError{Message: "备份保留天数必须在 1 到 365 之间"}
+	}
+	if _, err := ResolveBackupPath(cfg.BackupPath); err != nil {
+		return ValidationError{Message: err.Error()}
 	}
 
 	updates := map[string]interface{}{
@@ -80,8 +92,9 @@ func (s *Service) UpdateBackupConfig(ctx context.Context, cfg BackupConfig, upda
 		"backup.time":                cfg.BackupTime,
 		"backup.retention_days":      cfg.RetentionDays,
 		"backup.path":                cfg.BackupPath,
+		"backup.include_devices":     cfg.IncludeDevices,
 		"backup.include_database":    cfg.IncludeDatabase,
-		"backup.include_files":       false,
+		"backup.include_files":       cfg.IncludeFiles,
 		"backup.compress_backup":     cfg.CompressBackup,
 	}
 
@@ -159,22 +172,19 @@ func (s *Service) ValidateBackup(ctx context.Context, backupID string) (bool, []
 		return false, issues, nil
 	}
 
-	if _, err := os.Stat(filePath); err != nil {
+	safePath, pathErr := ResolveBackupPath(filePath)
+	if pathErr != nil {
+		issues = append(issues, "备份文件路径越界")
+		return false, issues, nil
+	}
+
+	if _, err := os.Stat(safePath); err != nil {
 		issues = append(issues, "备份文件不存在")
 		return false, issues, nil
 	}
 
-	payload, err := readJSONFile(filePath)
-	if err != nil {
-		issues = append(issues, "备份文件解析失败")
-	} else {
-		if _, ok := payload["settings"]; !ok {
-			issues = append(issues, "备份数据缺少 settings")
-		}
-	}
-
 	if record.FileChecksum != nil && strings.TrimSpace(*record.FileChecksum) != "" {
-		checksum, err := fileChecksum(filePath)
+		checksum, err := fileChecksum(safePath)
 		if err != nil {
 			issues = append(issues, "备份文件校验失败")
 		} else if !strings.EqualFold(strings.TrimSpace(*record.FileChecksum), checksum) {
@@ -182,47 +192,79 @@ func (s *Service) ValidateBackup(ctx context.Context, backupID string) (bool, []
 		}
 	}
 
+	_, _, _, fileIssues, inspectErr := inspectAndReadBackupFile(safePath)
+	if len(fileIssues) > 0 {
+		issues = append(issues, fileIssues...)
+	} else if inspectErr != nil {
+		issues = append(issues, inspectErr.Error())
+	}
+
 	return len(issues) == 0, issues, nil
 }
 
 func (s *Service) CreateBackup(ctx context.Context, includeDatabase bool, includeFiles bool, description *string, createdBy string) (BackupRecord, error) {
+	cfg, _ := s.GetBackupConfig(ctx)
+	return s.CreateBackupWithOptions(ctx, CreateBackupOptions{
+		IncludeDevices:  cfg.IncludeDevices,
+		IncludeDatabase: includeDatabase,
+		IncludeFiles:    includeFiles,
+		Description:     description,
+		CreatedBy:       createdBy,
+	})
+}
+
+func (s *Service) CreateBackupWithOptions(ctx context.Context, opts CreateBackupOptions) (BackupRecord, error) {
 	if !s.isReady() {
 		return BackupRecord{}, fmt.Errorf("database not initialized")
-	}
-	if includeFiles {
-		return BackupRecord{}, NotImplementedError{Message: "暂不支持文件备份：当前仅支持备份系统配置(settings)与可选数据库快照"}
 	}
 
 	cfg, _ := s.GetBackupConfig(ctx)
 	backupDir, err := ResolveBackupPath(cfg.BackupPath)
 	if err != nil {
+		return BackupRecord{}, ValidationError{Message: err.Error()}
+	}
+	if err := os.MkdirAll(backupDir, 0o750); err != nil {
 		return BackupRecord{}, err
 	}
 
-	if err := os.MkdirAll(backupDir, 0o755); err != nil {
-		return BackupRecord{}, err
+	compress := cfg.CompressBackup
+	if opts.CompressBackup != nil {
+		compress = *opts.CompressBackup
 	}
+	useArchive := compress || opts.IncludeFiles
 
 	now := time.Now().UTC()
 	backupName := fmt.Sprintf("settings_backup_%s", now.Format("20060102_150405"))
-	fileName := fmt.Sprintf("%s.json", backupName)
-	filePath := filepath.Join(backupDir, fileName)
+	compressionType, ext := "none", ".json"
+	if useArchive {
+		compressionType, ext = "gzip", ".tar.gz"
+	}
+	filePath := filepath.Join(backupDir, backupName+ext)
+
+	var expiresAt *time.Time
+	if cfg.RetentionDays > 0 {
+		exp := now.AddDate(0, 0, cfg.RetentionDays)
+		expiresAt = &exp
+	}
 
 	record := SystemBackup{
 		BackupName:      backupName,
 		BackupType:      "manual",
-		Description:     description,
-		IncludeDatabase: includeDatabase,
+		Description:     opts.Description,
+		IncludeDatabase: opts.IncludeDatabase,
 		IncludeSettings: true,
+		IncludeDevices:  opts.IncludeDevices,
 		IncludeLogs:     false,
-		IncludeFiles:    includeFiles,
+		IncludeFiles:    opts.IncludeFiles,
+		CompressionType: &compressionType,
 		Status:          "running",
 		Progress:        0,
 		StartedAt:       &now,
-		CreatedBy:       emptyToNil(createdBy),
+		CreatedBy:       emptyToNil(opts.CreatedBy),
 		CreatedAt:       &now,
 		UpdatedAt:       &now,
 		RetentionDays:   cfg.RetentionDays,
+		ExpiresAt:       expiresAt,
 		AutoDelete:      true,
 	}
 
@@ -230,12 +272,19 @@ func (s *Service) CreateBackup(ctx context.Context, includeDatabase bool, includ
 		return BackupRecord{}, err
 	}
 
-	payload, err := s.buildBackupPayload(ctx, includeDatabase)
+	payload, deviceCount, err := s.buildBackupPayloadWithOptions(ctx, opts)
 	if err != nil {
 		return s.failBackupRecord(ctx, record, err)
 	}
 
-	if err := writeJSONFile(filePath, payload); err != nil {
+	configFileCount := 0
+	if useArchive {
+		deviceConfigsRoot := filepath.Join(backupDir, archiveDeviceConfigsDir)
+		configFileCount, err = writeBackupArchive(filePath, payload, deviceConfigsRoot, opts.IncludeFiles)
+	} else {
+		err = writeJSONFile(filePath, payload)
+	}
+	if err != nil {
 		return s.failBackupRecord(ctx, record, err)
 	}
 
@@ -243,7 +292,6 @@ func (s *Service) CreateBackup(ctx context.Context, includeDatabase bool, includ
 	if err != nil {
 		return s.failBackupRecord(ctx, record, err)
 	}
-
 	checksum, err := fileChecksum(filePath)
 	if err != nil {
 		return s.failBackupRecord(ctx, record, err)
@@ -254,6 +302,8 @@ func (s *Service) CreateBackup(ctx context.Context, includeDatabase bool, includ
 	record.FilePath = &filePath
 	record.FileSize = &size
 	record.FileChecksum = &checksum
+	record.DeviceCount = deviceCount
+	record.ConfigFileCount = configFileCount
 	record.Status = "completed"
 	record.Progress = 100
 	record.CompletedAt = &completed
@@ -265,64 +315,154 @@ func (s *Service) CreateBackup(ctx context.Context, includeDatabase bool, includ
 		return BackupRecord{}, err
 	}
 
+	if _, _, purgeErr := s.PurgeExpiredBackups(ctx); purgeErr != nil && s.logger != nil {
+		s.logger.Warn("purge expired backups failed", zap.Error(purgeErr))
+	}
+
 	return buildBackupRecord(record), nil
 }
 
 func (s *Service) RestoreBackup(ctx context.Context, backupID string, restoreDatabase bool, restoreFiles bool, updatedBy string) error {
+	if restoreDatabase {
+		return NotImplementedError{Message: "暂不支持恢复数据库：当前仅支持恢复系统配置(settings)、设备台账与设备配置文件"}
+	}
+	_, err := s.RestoreBackupWithOptions(ctx, RestoreBackupOptions{
+		BackupID:        backupID,
+		RestoreSettings: true,
+		RestoreDevices:  false,
+		RestoreFiles:    restoreFiles,
+		UpdatedBy:       updatedBy,
+	})
+	return err
+}
+
+func (s *Service) RestoreBackupWithOptions(ctx context.Context, opts RestoreBackupOptions) (RestoreBackupResult, error) {
+	result := RestoreBackupResult{Warnings: []string{}}
 	if !s.isReady() {
-		return fmt.Errorf("database not initialized")
+		return result, fmt.Errorf("database not initialized")
 	}
 
-	idText := strings.TrimSpace(backupID)
+	idText := strings.TrimSpace(opts.BackupID)
 	if idText == "" {
-		return gorm.ErrRecordNotFound
+		return result, gorm.ErrRecordNotFound
 	}
 	parsedID, err := strconv.Atoi(idText)
 	if err != nil || parsedID <= 0 {
-		return gorm.ErrRecordNotFound
+		return result, gorm.ErrRecordNotFound
 	}
-
-	// 当前版本仅支持恢复系统配置(settings)。数据库/文件恢复属于高风险能力，未完成前禁止“静默忽略”。
-	if restoreDatabase {
-		return NotImplementedError{Message: "暂不支持恢复数据库：当前仅支持恢复系统配置(settings)"}
-	}
-	if restoreFiles {
-		return NotImplementedError{Message: "暂不支持恢复文件：当前仅支持恢复系统配置(settings)"}
+	if !opts.RestoreSettings && !opts.RestoreDevices && !opts.RestoreFiles {
+		return result, ValidationError{Message: "请至少选择一个要恢复的模块"}
 	}
 
 	var record SystemBackup
 	if err := s.db.WithContext(ctx).Where("id = ?", parsedID).Take(&record).Error; err != nil {
-		return err
+		return result, err
 	}
 	if record.FilePath == nil || strings.TrimSpace(*record.FilePath) == "" {
-		return fmt.Errorf("backup file not found")
+		return result, fmt.Errorf("backup file not found")
 	}
 
 	safePath, err := ResolveBackupPath(*record.FilePath)
 	if err != nil {
-		return err
+		return result, err
 	}
 
-	payload, err := readJSONFile(safePath)
+	payload, manifest, isArchive, issues, err := inspectAndReadBackupFile(safePath)
 	if err != nil {
-		return err
+		return result, err
+	}
+	if len(issues) > 0 {
+		return result, ValidationError{Message: strings.Join(issues, "；")}
 	}
 
-	settingsData, _ := payload["settings"].(map[string]interface{})
-	if settingsData == nil {
-		return fmt.Errorf("backup payload missing settings")
+	settingsData, snap, valErr := validateRestoreSelections(opts, record, payload, manifest, isArchive)
+	if valErr != nil {
+		return result, valErr
 	}
 
-	resp, err := s.ImportConfig(ctx, settingsData, true, updatedBy)
-	if err != nil {
-		return err
+	if opts.RestoreSettings {
+		resp, err := s.ImportConfig(ctx, settingsData, true, opts.UpdatedBy)
+		if err != nil {
+			return result, err
+		}
+		if len(resp.FailedKeys) > 0 {
+			return result, fmt.Errorf("恢复系统配置失败：%d 个配置项导入失败", len(resp.FailedKeys))
+		}
+		result.RestoredSettings = resp.ImportedCount
 	}
 
-	if len(resp.FailedKeys) > 0 {
-		return fmt.Errorf("恢复系统配置失败：%d 个配置项导入失败", len(resp.FailedKeys))
+	var ipToNewID map[string]int
+	if opts.RestoreDevices {
+		created, updated, groups, credSkipped, idMap, err := s.restoreDevicesSnapshot(ctx, snap)
+		if err != nil {
+			return result, err
+		}
+		result.CreatedDevices = created
+		result.UpdatedDevices = updated
+		result.RestoredGroups = groups
+		result.CredentialsSkipped = credSkipped
+		ipToNewID = idMap
+		if credSkipped > 0 {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("%d 台设备因加密密钥不匹配已跳过凭据覆盖", credSkipped))
+		}
 	}
 
-	return nil
+	if opts.RestoreFiles {
+		cfg, _ := s.GetBackupConfig(ctx)
+		backupDir, err := ResolveBackupPath(cfg.BackupPath)
+		if err != nil {
+			return result, err
+		}
+		targetRoot := filepath.Join(backupDir, archiveDeviceConfigsDir)
+		restoredFiles, err := extractDeviceConfigsFromArchive(safePath, targetRoot, ipToNewID)
+		if err != nil {
+			return result, err
+		}
+		result.RestoredConfigFiles = restoredFiles
+	}
+
+	return result, nil
+}
+
+func validateRestoreSelections(
+	opts RestoreBackupOptions,
+	record SystemBackup,
+	payload map[string]interface{},
+	manifest *BackupArchiveManifest,
+	isArchive bool,
+) (map[string]interface{}, *DevicesBackupSnapshot, error) {
+	var settingsData map[string]interface{}
+	if opts.RestoreSettings {
+		settingsData, _ = payload["settings"].(map[string]interface{})
+		if settingsData == nil {
+			return nil, nil, ValidationError{Message: "该备份不包含系统配置(settings)"}
+		}
+	}
+
+	var snap *DevicesBackupSnapshot
+	if opts.RestoreDevices {
+		rawSnap, exists := payload["devices_snapshot"]
+		if !record.IncludeDevices || !exists || rawSnap == nil {
+			return nil, nil, ValidationError{Message: "该备份不包含设备管理台账快照"}
+		}
+		snapBytes, err := json.Marshal(rawSnap)
+		if err != nil {
+			return nil, nil, err
+		}
+		var parsed DevicesBackupSnapshot
+		if err := json.Unmarshal(snapBytes, &parsed); err != nil {
+			return nil, nil, fmt.Errorf("设备台账快照解析失败: %w", err)
+		}
+		snap = &parsed
+	}
+
+	if opts.RestoreFiles {
+		if !isArchive || !record.IncludeFiles || (manifest != nil && !manifest.IncludeFiles) {
+			return nil, nil, ValidationError{Message: "该备份不包含网络设备配置文件(device_configs)"}
+		}
+	}
+
+	return settingsData, snap, nil
 }
 
 func (s *Service) DeleteBackup(ctx context.Context, backupID string) error {
@@ -438,6 +578,23 @@ func (s *Service) totalBackupSize(ctx context.Context) int64 {
 	return total
 }
 
+func (s *Service) buildBackupPayloadWithOptions(ctx context.Context, opts CreateBackupOptions) (map[string]interface{}, int, error) {
+	payload, err := s.buildBackupPayload(ctx, opts.IncludeDatabase)
+	if err != nil {
+		return nil, 0, err
+	}
+	deviceCount := 0
+	if opts.IncludeDevices {
+		snap, err := s.exportDevicesSnapshot(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		payload["devices_snapshot"] = snap
+		deviceCount = len(snap.Devices)
+	}
+	return payload, deviceCount, nil
+}
+
 func (s *Service) buildBackupPayload(ctx context.Context, includeDatabase bool) (map[string]interface{}, error) {
 	payload := map[string]interface{}{}
 	settings, err := s.ExportConfig(ctx)
@@ -488,7 +645,7 @@ func (s *Service) failBackupRecord(ctx context.Context, record SystemBackup, err
 
 func buildBackupRecord(record SystemBackup) BackupRecord {
 	fileName := record.BackupName
-	if record.FilePath != nil {
+	if record.FilePath != nil && strings.TrimSpace(*record.FilePath) != "" {
 		fileName = filepath.Base(*record.FilePath)
 	}
 
@@ -517,17 +674,37 @@ func buildBackupRecord(record SystemBackup) BackupRecord {
 		duration = *record.DurationSeconds
 	}
 
+	compressionType := ""
+	if record.CompressionType != nil {
+		compressionType = strings.TrimSpace(*record.CompressionType)
+	}
+	if compressionType == "" {
+		if strings.HasSuffix(strings.ToLower(fileName), ".tar.gz") {
+			compressionType = "gzip"
+		} else {
+			compressionType = "none"
+		}
+	}
+
 	return BackupRecord{
-		ID:           fmt.Sprintf("%d", record.ID),
-		FileName:     fileName,
-		FilePath:     filePath,
-		FileSize:     fileSize,
-		BackupType:   mapBackupType(record.BackupType),
-		Status:       mapBackupStatus(record.Status),
-		CreatedAt:    createdAt,
-		CreatedBy:    createdBy,
-		Duration:     duration,
-		ErrorMessage: record.ErrorMessage,
+		ID:              fmt.Sprintf("%d", record.ID),
+		FileName:        fileName,
+		FilePath:        filePath,
+		FileSize:        fileSize,
+		BackupType:      mapBackupType(record.BackupType),
+		Status:          mapBackupStatus(record.Status),
+		CreatedAt:       createdAt,
+		CreatedBy:       createdBy,
+		Duration:        duration,
+		ErrorMessage:    record.ErrorMessage,
+		Description:     record.Description,
+		IncludeSettings: record.IncludeSettings,
+		IncludeDevices:  record.IncludeDevices,
+		IncludeDatabase: record.IncludeDatabase,
+		IncludeFiles:    record.IncludeFiles,
+		CompressionType: compressionType,
+		DeviceCount:     record.DeviceCount,
+		ConfigFileCount: record.ConfigFileCount,
 	}
 }
 
@@ -623,15 +800,117 @@ func (s *Service) getSettingInt(ctx context.Context, key string, fallback int) i
 }
 
 func writeJSONFile(path string, payload map[string]interface{}) error {
-	file, err := os.Create(path)
+	return writeTempFile0600(path, func(file *os.File) error {
+		encoder := json.NewEncoder(file)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(payload)
+	})
+}
+
+func resolveSafeSubPath(absRoot, relSlash string) (string, error) {
+	destPath := filepath.Join(absRoot, filepath.FromSlash(relSlash))
+	rel, err := filepath.Rel(absRoot, destPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("解压目标路径越界: %s", relSlash)
+	}
+	return destPath, nil
+}
+
+func writeTempFile0600(destPath string, writeFn func(*os.File) error) error {
+	dir := filepath.Dir(destPath)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".backup-*.tmp")
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	tmpPath, cleanup := tmp.Name(), true
+	defer func() {
+		if cleanup {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := writeFn(tmp); err != nil {
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
 
-	encoder := json.NewEncoder(file)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(payload)
+func isTarGzBackup(path string) bool {
+	lower := strings.ToLower(strings.TrimSpace(path))
+	if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") {
+		return true
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	var magic [2]byte
+	_, err = io.ReadFull(file, magic[:])
+	return err == nil && magic[0] == 0x1f && magic[1] == 0x8b
+}
+
+func buildArchiveManifest(payload map[string]interface{}, includeFiles bool, configCount int) BackupArchiveManifest {
+	_, hasSettings := payload["settings"]
+	_, hasDB := payload["database"]
+	appVersion, _ := payload["version"].(string)
+	createdAt, _ := payload["created_at"].(string)
+	if createdAt == "" {
+		createdAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	includeDevices, deviceCount := false, 0
+	if snap, ok := payload["devices_snapshot"].(*DevicesBackupSnapshot); ok && snap != nil {
+		includeDevices, deviceCount = true, len(snap.Devices)
+	} else if snapVal, ok := payload["devices_snapshot"].(DevicesBackupSnapshot); ok {
+		includeDevices, deviceCount = true, len(snapVal.Devices)
+	}
+	return BackupArchiveManifest{
+		FormatVersion: archiveFormatVersion, CreatedAt: createdAt, AppVersion: appVersion,
+		IncludeSettings: hasSettings, IncludeDevices: includeDevices, IncludeDatabase: hasDB,
+		IncludeFiles: includeFiles, DeviceCount: deviceCount, ConfigFileCount: configCount,
+	}
+}
+
+func rewriteDeviceConfigManifestIDs(raw []byte, ipToNewID map[string]int) []byte {
+	var manifest map[string]interface{}
+	if json.Unmarshal(raw, &manifest) != nil {
+		return raw
+	}
+	items, ok := manifest["items"].([]interface{})
+	if !ok {
+		return raw
+	}
+	changed := false
+	for _, entry := range items {
+		if itemMap, ok := entry.(map[string]interface{}); ok {
+			if ip, _ := itemMap["ip_address"].(string); ip != "" {
+				if newID, found := ipToNewID[strings.TrimSpace(ip)]; found {
+					itemMap["device_id"] = newID
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	if updated, err := json.MarshalIndent(manifest, "", "  "); err == nil {
+		return updated
+	}
+	return raw
 }
 
 func readJSONFile(path string) (map[string]interface{}, error) {

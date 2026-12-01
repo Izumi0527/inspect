@@ -1,6 +1,10 @@
 package settings
 
-import "time"
+import (
+	"time"
+
+	"github.com/your-org/inspect-system/backend-go/internal/devices"
+)
 
 type SettingItem struct {
 	Key         string      `json:"key"`
@@ -239,22 +243,89 @@ type BackupConfig struct {
 	BackupTime        string `json:"backupTime"`
 	RetentionDays     int    `json:"retentionDays"`
 	BackupPath        string `json:"backupPath"`
+	IncludeDevices    bool   `json:"includeDevices"`
 	IncludeDatabase   bool   `json:"includeDatabase"`
 	IncludeFiles      bool   `json:"includeFiles"`
 	CompressBackup    bool   `json:"compressBackup"`
 }
 
 type BackupRecord struct {
-	ID           string  `json:"id"`
-	FileName     string  `json:"fileName"`
-	FilePath     string  `json:"filePath"`
-	FileSize     int64   `json:"fileSize"`
-	BackupType   string  `json:"backupType"`
-	Status       string  `json:"status"`
-	CreatedAt    string  `json:"createdAt"`
-	CreatedBy    string  `json:"createdBy"`
-	Duration     int     `json:"duration"`
-	ErrorMessage *string `json:"errorMessage,omitempty"`
+	ID              string  `json:"id"`
+	FileName        string  `json:"fileName"`
+	FilePath        string  `json:"filePath"`
+	FileSize        int64   `json:"fileSize"`
+	BackupType      string  `json:"backupType"`
+	Status          string  `json:"status"`
+	CreatedAt       string  `json:"createdAt"`
+	CreatedBy       string  `json:"createdBy"`
+	Duration        int     `json:"duration"`
+	ErrorMessage    *string `json:"errorMessage,omitempty"`
+	Description     *string `json:"description,omitempty"`
+	IncludeSettings bool    `json:"includeSettings"`
+	IncludeDevices  bool    `json:"includeDevices"`
+	IncludeDatabase bool    `json:"includeDatabase"`
+	IncludeFiles    bool    `json:"includeFiles"`
+	CompressionType string  `json:"compressionType"`
+	DeviceCount     int     `json:"deviceCount"`
+	ConfigFileCount int     `json:"configFileCount"`
+}
+
+type CreateBackupOptions struct {
+	IncludeDevices  bool    `json:"includeDevices"`
+	IncludeDatabase bool    `json:"includeDatabase"`
+	IncludeFiles    bool    `json:"includeFiles"`
+	CompressBackup  *bool   `json:"compressBackup,omitempty"`
+	Description     *string `json:"description,omitempty"`
+	CreatedBy       string  `json:"createdBy,omitempty"`
+}
+
+type RestoreBackupOptions struct {
+	BackupID        string `json:"backupId"`
+	RestoreSettings bool   `json:"restoreSettings"`
+	RestoreDevices  bool   `json:"restoreDevices"`
+	RestoreFiles    bool   `json:"restoreFiles"`
+	UpdatedBy       string `json:"updatedBy,omitempty"`
+}
+
+type RestoreBackupResult struct {
+	RestoredSettings    int      `json:"restoredSettings"`
+	CreatedDevices      int      `json:"createdDevices"`
+	UpdatedDevices      int      `json:"updatedDevices"`
+	RestoredGroups      int      `json:"restoredGroups"`
+	CredentialsSkipped  int      `json:"credentialsSkipped"`
+	RestoredConfigFiles int      `json:"restoredConfigFiles"`
+	Warnings            []string `json:"warnings"`
+}
+
+type BackupArchiveManifest struct {
+	FormatVersion   string `json:"format_version"`
+	CreatedAt       string `json:"created_at"`
+	AppVersion      string `json:"app_version,omitempty"`
+	IncludeSettings bool   `json:"include_settings"`
+	IncludeDevices  bool   `json:"include_devices"`
+	IncludeDatabase bool   `json:"include_database"`
+	IncludeFiles    bool   `json:"include_files"`
+	DeviceCount     int    `json:"device_count"`
+	ConfigFileCount int    `json:"config_file_count"`
+}
+
+type DeviceGroupBackupItem struct {
+	Name        string  `json:"name"`
+	ParentName  *string `json:"parent_name,omitempty"`
+	Description *string `json:"description,omitempty"`
+	IsActive    *bool   `json:"is_active,omitempty"`
+}
+
+// DeviceBackupItem 表示备份包中序列化的设备记录（凭据字段为 enc:v1:... 密文，分组以名称关联）。
+type DeviceBackupItem struct {
+	GroupName *string        `json:"group_name,omitempty"`
+	Device    devices.Device `json:"device"`
+}
+
+// DevicesBackupSnapshot 为设备管理台账（分组树 + 设备列表）的完整快照。
+type DevicesBackupSnapshot struct {
+	Groups  []DeviceGroupBackupItem `json:"groups"`
+	Devices []DeviceBackupItem      `json:"devices"`
 }
 
 type BackupManagementResponse struct {

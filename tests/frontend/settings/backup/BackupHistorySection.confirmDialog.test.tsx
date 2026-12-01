@@ -15,14 +15,19 @@ jest.mock('react-hot-toast', () => ({
 describe('BackupHistorySection 危险操作确认', () => {
   const backup: BackupRecord = {
     id: 'b1',
-    fileName: 'backup-2026-03-01.zip',
-    filePath: '/tmp/backup-2026-03-01.zip',
+    fileName: 'backup-2026-03-01.tar.gz',
+    filePath: '/tmp/backup-2026-03-01.tar.gz',
     fileSize: 1024,
     backupType: 'manual',
     status: 'success',
     createdAt: '2026-03-01T00:00:00Z',
     createdBy: 'admin',
     duration: 3,
+    includeSettings: true,
+    includeDevices: true,
+    includeDatabase: true,
+    includeFiles: false,
+    compressionType: 'gzip',
   }
 
   const diskUsage = {
@@ -66,7 +71,12 @@ describe('BackupHistorySection 危险操作确认', () => {
     await user.click(screen.getByTitle('恢复备份'))
     await user.click(screen.getByRole('button', { name: '确认恢复' }))
     await waitFor(() => {
-      expect(onRestoreBackup).toHaveBeenCalledWith('b1')
+      expect(onRestoreBackup).toHaveBeenCalledWith({
+        backupId: 'b1',
+        restoreSettings: true,
+        restoreDevices: true,
+        restoreFiles: false,
+      })
     })
 
     // 删除：取消

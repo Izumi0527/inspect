@@ -22,6 +22,9 @@ interface Props {
   actions?: BackupActionProps
 }
 
+const MIN_RETENTION_DAYS = 1
+const MAX_RETENTION_DAYS = 365
+
 const frequencyOptions = [
   { value: 'daily', label: '每天' },
   { value: 'weekly', label: '每周' },
@@ -29,6 +32,21 @@ const frequencyOptions = [
 ]
 
 export function BackupConfigSection({ data, onChange, actions }: Props) {
+  const handleRetentionDaysChange = (raw: string) => {
+    if (raw.trim() === '') {
+      onChange('retentionDays', MIN_RETENTION_DAYS)
+      return
+    }
+    const parsed = Number.parseInt(raw, 10)
+    if (Number.isNaN(parsed)) return
+    const clamped = Math.min(MAX_RETENTION_DAYS, Math.max(MIN_RETENTION_DAYS, parsed))
+    onChange('retentionDays', clamped)
+  }
+
+  const safeRetentionDays = Number.isFinite(data.retentionDays)
+    ? Math.min(MAX_RETENTION_DAYS, Math.max(MIN_RETENTION_DAYS, data.retentionDays))
+    : MIN_RETENTION_DAYS
+
   return (
     <section aria-label="备份策略配置" className="rounded-lg border border-border bg-card p-4">
       <SectionHeader
@@ -60,23 +78,18 @@ export function BackupConfigSection({ data, onChange, actions }: Props) {
       />
 
       <div className="mt-6 space-y-4">
-        {/* 启用自动备份 */}
-        <ConfigItem
-          label="启用自动备份"
-        >
+        <ConfigItem label="启用自动备份">
           <ConfigSwitch
             checked={data.autoBackupEnabled}
             onCheckedChange={(checked) => onChange('autoBackupEnabled', checked)}
           />
         </ConfigItem>
 
-        {/* 备份频率 + 备份时间 并排（条件展示）*/}
         {data.autoBackupEnabled && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <ConfigItem label="备份频率" required>
               <ConfigSelect
                 value={data.backupFrequency}
-                // 选项值域由 frequencyOptions 限定，此处将 string 收窄回字段联合类型
                 onChange={(value) => onChange('backupFrequency', value as BackupConfig['backupFrequency'])}
                 options={frequencyOptions}
               />
@@ -97,8 +110,7 @@ export function BackupConfigSection({ data, onChange, actions }: Props) {
           </div>
         )}
 
-        {/* 备份保留天数 + 备份存储路径 */}
-        <div className="pt-4 border-t space-y-4">
+        <div className="pt-4 border-t border-border space-y-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <ConfigItem
               label="备份保留天数"
@@ -107,10 +119,10 @@ export function BackupConfigSection({ data, onChange, actions }: Props) {
             >
               <ConfigInput
                 type="number"
-                value={data.retentionDays}
-                onChange={(value) => onChange('retentionDays', parseInt(value, 10))}
-                min={1}
-                max={365}
+                value={safeRetentionDays}
+                onChange={handleRetentionDaysChange}
+                min={MIN_RETENTION_DAYS}
+                max={MAX_RETENTION_DAYS}
                 className="w-full"
               />
             </ConfigItem>
@@ -131,43 +143,52 @@ export function BackupConfigSection({ data, onChange, actions }: Props) {
           </div>
         </div>
 
-        {/* 备份内容：两个开关并排 */}
-        <div className="pt-4 border-t space-y-3">
+        <div className="pt-4 border-t border-border space-y-3">
           <div className="text-sm font-medium text-foreground/90">备份内容</div>
 
           <div className="bg-muted/40 border border-border rounded-md p-3">
             <p className="text-xs text-muted-foreground">
-              系统配置（settings）始终包含在备份中。可按需选择是否额外包含数据库快照；文件备份当前版本暂不支持。
+              系统配置（settings）始终包含在备份中。可按需勾选设备台账、设备配置文件与账号权限快照。
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <ConfigItem
+              label="包含设备列表"
+              description="设备台账与分组树"
+            >
+              <ConfigSwitch
+                checked={data.includeDevices ?? true}
+                onCheckedChange={(checked) => onChange('includeDevices', checked)}
+              />
+            </ConfigItem>
+
+            <ConfigItem
+              label="包含设备配置文件"
+              description="device_configs/ 网络设备配置"
+            >
+              <ConfigSwitch
+                checked={data.includeFiles}
+                onCheckedChange={(checked) => onChange('includeFiles', checked)}
+              />
+            </ConfigItem>
+
             <ConfigItem
               label="包含数据库"
+              description="账号与角色权限快照"
             >
               <ConfigSwitch
                 checked={data.includeDatabase}
                 onCheckedChange={(checked) => onChange('includeDatabase', checked)}
               />
             </ConfigItem>
-
-            <ConfigItem
-              label="包含文件（暂不支持）"
-              description="当前版本暂不支持文件备份与恢复"
-            >
-              <ConfigSwitch
-                checked={data.includeFiles}
-                onCheckedChange={(checked) => onChange('includeFiles', checked)}
-                disabled={true}
-              />
-            </ConfigItem>
           </div>
         </div>
 
-        {/* 压缩备份文件 */}
-        <div className="pt-4 border-t">
+        <div className="pt-4 border-t border-border">
           <ConfigItem
             label="压缩备份文件"
+            description="启用后输出 .tar.gz 归档（含设备配置时自动打包压缩）"
           >
             <ConfigSwitch
               checked={data.compressBackup}

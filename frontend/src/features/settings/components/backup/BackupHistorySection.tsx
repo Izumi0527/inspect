@@ -6,6 +6,9 @@ import { Badge } from '@/components/ui/badge'
 import { SectionHeader } from '@/features/settings/components/shared/SectionHeader'
 import { EmptyState } from '@/features/settings/components/shared/EmptyState'
 import { SettingsConfirmDialog } from '@/features/settings/shell/SettingsConfirmDialog'
+import { CreateBackupDialog } from './CreateBackupDialog'
+import { RestoreBackupDialog } from './RestoreBackupDialog'
+import { BackupContentBadges } from './BackupContentBadges'
 import {
   Database,
   Download,
@@ -16,12 +19,22 @@ import {
   XCircle,
   Clock,
   AlertCircle,
+  ShieldCheck,
+  Sparkles,
 } from 'lucide-react'
-import type { BackupRecord } from '@/features/settings/types/backup.types'
+import type {
+  BackupConfig,
+  BackupRecord,
+  CleanupExpiredBackupsResponse,
+  CreateBackupRequest,
+  RestoreBackupRequest,
+  ValidateBackupResponse,
+} from '@/features/settings/types/backup.types'
 import { formatDateTimeYMDHMS } from '@/utils/formatters'
 import { toast } from 'react-hot-toast'
 
 interface Props {
+  config?: BackupConfig
   backups: BackupRecord[]
   totalCount: number
   diskUsage: {
@@ -30,14 +43,25 @@ interface Props {
     percentage: number
   }
   isCreating: boolean
+  isRestoring?: boolean
   isDeleting: boolean
-  onCreateBackup: () => Promise<void>
+  isCleaning?: boolean
+  downloadingId?: string | null
+  validatingId?: string | null
+  onCreateBackup: (request: CreateBackupRequest) => Promise<unknown>
   onDownloadBackup: (backupId: string, fileName: string) => Promise<void>
-  onRestoreBackup: (backupId: string) => Promise<void>
+  onValidateBackup?: (backupId: string) => Promise<ValidateBackupResponse>
+  onRestoreBackup: (request: RestoreBackupRequest) => Promise<unknown>
   onDeleteBackup: (backupId: string) => Promise<void>
+  onCleanupExpired?: () => Promise<CleanupExpiredBackupsResponse>
 }
 
-// 格式化文件大小
+const DEFAULT_DIALOG_CONFIG = {
+  includeDevices: true,
+  includeFiles: false,
+  includeDatabase: true,
+}
+
 function formatFileSize(bytes: number): string {
   if (bytes === 0) return '0 B'
   const k = 1024
@@ -46,12 +70,6 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`
 }
 
-// 格式化时间（统一走中央工具）
-function formatDateTime(isoString: string): string {
-  return formatDateTimeYMDHMS(isoString)
-}
-
-// 格式化备份耗时
 function formatDuration(seconds: number): string {
   if (seconds < 60) return `${seconds}秒`
   const minutes = Math.floor(seconds / 60)
@@ -59,38 +77,31 @@ function formatDuration(seconds: number): string {
   return `${minutes}分${remainingSeconds}秒`
 }
 
-// 状态Badge
 function StatusBadge({ status }: { status: 'success' | 'failed' | 'in_progress' }) {
-  const config = {
+  const statusMap = {
     success: {
-      variant: 'default' as const,
       icon: CheckCircle,
       label: '成功',
       className: 'bg-green-100 text-green-800 border-green-200 dark:bg-green-950/30 dark:text-green-300 dark:border-green-900/50',
     },
     failed: {
-      variant: 'destructive' as const,
       icon: XCircle,
       label: '失败',
       className: 'bg-red-100 text-red-800 border-red-200 dark:bg-red-950/30 dark:text-red-300 dark:border-red-900/50',
     },
     in_progress: {
-      variant: 'outline' as const,
       icon: Clock,
       label: '进行中',
       className: 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/30 dark:text-blue-300 dark:border-blue-900/50',
     },
   }
 
-  // 防御性检查：如果状态值不在配置中，使用默认配置
-  const statusConfig = config[status] || {
-    variant: 'outline' as const,
+  const current = statusMap[status] || {
     icon: AlertCircle,
     label: status || '未知',
     className: 'bg-muted text-foreground border-border',
   }
-
-  const { icon: Icon, label, className } = statusConfig
+  const { icon: Icon, label, className } = current
 
   return (
     <Badge variant="outline" className={className}>
@@ -100,105 +111,116 @@ function StatusBadge({ status }: { status: 'success' | 'failed' | 'in_progress' 
   )
 }
 
-// 类型Badge
-function TypeBadge({ type }: { type: 'auto' | 'manual' }) {
-  return (
-    <Badge variant={type === 'auto' ? 'secondary' : 'outline'}>
-      {type === 'auto' ? '自动' : '手动'}
-    </Badge>
-  )
-}
-
 export function BackupHistorySection({
+  config,
   backups,
   diskUsage,
   isCreating,
+  isRestoring = false,
   isDeleting,
+  isCleaning = false,
+  downloadingId,
+  validatingId,
   onCreateBackup,
   onDownloadBackup,
+  onValidateBackup,
   onRestoreBackup,
   onDeleteBackup,
+  onCleanupExpired,
 }: Props) {
-  const [deletingId, setDeletingId] = useState<string | null>(null)
-  const [confirmOpen, setConfirmOpen] = useState(false)
-  const [confirmKind, setConfirmKind] = useState<'restore' | 'delete' | null>(null)
-  const [confirmTarget, setConfirmTarget] = useState<{ id: string; fileName: string } | null>(null)
+  const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const [restoreTarget, setRestoreTarget] = useState<BackupRecord | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<BackupRecord | null>(null)
+
+  const [localDownloadingId, setLocalDownloadingId] = useState<string | null>(null)
+  const [localValidatingId, setLocalValidatingId] = useState<string | null>(null)
+  const [localCleaning, setLocalCleaning] = useState(false)
   const [restorePending, setRestorePending] = useState(false)
   const [deletePending, setDeletePending] = useState(false)
 
-  const handleCreateBackup = async () => {
+  const activeDownloadingId = downloadingId ?? localDownloadingId
+  const activeValidatingId = validatingId ?? localValidatingId
+  const activeCleaning = isCleaning || localCleaning
+
+  const handleConfirmCreate = async (request: CreateBackupRequest) => {
     try {
-      await onCreateBackup()
+      await onCreateBackup(request)
       toast.success('备份创建成功！')
+      setCreateDialogOpen(false)
     } catch (err) {
       toast.error('备份创建失败：' + (err as Error).message)
     }
   }
 
   const handleDownload = async (backupId: string, fileName: string) => {
+    setLocalDownloadingId(backupId)
     try {
       await onDownloadBackup(backupId, fileName)
       toast.success('备份下载成功！')
     } catch (err) {
       toast.error('备份下载失败：' + (err as Error).message)
+    } finally {
+      setLocalDownloadingId((curr) => (curr === backupId ? null : curr))
     }
   }
 
-  const handleRequestRestore = (backupId: string, fileName: string) => {
-    setConfirmKind('restore')
-    setConfirmTarget({ id: backupId, fileName })
-    setConfirmOpen(true)
-  }
-
-  const handleRequestDelete = (backupId: string, fileName: string) => {
-    setConfirmKind('delete')
-    setConfirmTarget({ id: backupId, fileName })
-    setConfirmOpen(true)
-  }
-
-  const handleConfirm = async () => {
-    if (!confirmKind || !confirmTarget) return
-
-    if (confirmKind === 'restore') {
-      setRestorePending(true)
-      try {
-        await onRestoreBackup(confirmTarget.id)
-        toast.success('系统配置恢复成功！页面将重新加载')
-        setConfirmOpen(false)
-        setTimeout(() => {
-          try {
-            window.location.reload()
-          } catch {
-            // 某些测试/非浏览器环境下不支持 reload，忽略即可
-          }
-        }, 2000)
-      } catch (err) {
-        toast.error('备份恢复失败：' + (err as Error).message)
-      } finally {
-        setRestorePending(false)
-      }
-      return
-    }
-
-    setDeletePending(true)
-    setDeletingId(confirmTarget.id)
+  const handleValidate = async (backupId: string) => {
+    if (!onValidateBackup) return
+    setLocalValidatingId(backupId)
     try {
-      await onDeleteBackup(confirmTarget.id)
+      const result = await onValidateBackup(backupId)
+      if (result.valid) {
+        toast.success('备份校验通过，归档与摘要完整')
+      } else {
+        toast.error(`备份校验异常：${result.issues.join('；') || '归档校验未通过'}`)
+      }
+    } catch (err) {
+      toast.error('备份校验失败：' + (err as Error).message)
+    } finally {
+      setLocalValidatingId((curr) => (curr === backupId ? null : curr))
+    }
+  }
+
+  const handleCleanup = async () => {
+    if (!onCleanupExpired) return
+    setLocalCleaning(true)
+    try {
+      const result = await onCleanupExpired()
+      if (result.deletedCount > 0) {
+        toast.success(`已清理 ${result.deletedCount} 个过期备份，释放 ${formatFileSize(result.freedBytes)}`)
+      } else {
+        toast.success('暂无需要清理的过期备份')
+      }
+    } catch (err) {
+      toast.error('清理过期备份失败：' + (err as Error).message)
+    } finally {
+      setLocalCleaning(false)
+    }
+  }
+
+  const handleConfirmRestore = async (request: RestoreBackupRequest) => {
+    setRestorePending(true)
+    try {
+      await onRestoreBackup(request)
+      setRestoreTarget(null)
+    } catch (err) {
+      toast.error('备份恢复失败：' + (err as Error).message)
+    } finally {
+      setRestorePending(false)
+    }
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return
+    setDeletePending(true)
+    try {
+      await onDeleteBackup(deleteTarget.id)
       toast.success('备份已删除')
-      setConfirmOpen(false)
+      setDeleteTarget(null)
     } catch (err) {
       toast.error('备份删除失败：' + (err as Error).message)
     } finally {
       setDeletePending(false)
-      setDeletingId(null)
-    }
-  }
-
-  const handleConfirmOpenChange = (open: boolean) => {
-    setConfirmOpen(open)
-    if (!open) {
-      setConfirmKind(null)
-      setConfirmTarget(null)
     }
   }
 
@@ -208,23 +230,46 @@ export function BackupHistorySection({
         title="备份历史记录"
         icon={Database}
         actions={
-          <Button onClick={handleCreateBackup} disabled={isCreating}>
-            {isCreating ? (
-              <>
-                <Clock className="w-4 h-4 mr-2 animate-spin" />
-                创建中...
-              </>
-            ) : (
-              <>
-                <Plus className="w-4 h-4 mr-2" />
-                手动备份
-              </>
-            )}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleCleanup()}
+              disabled={activeCleaning || !onCleanupExpired}
+            >
+              {activeCleaning ? (
+                <>
+                  <Clock className="w-4 h-4 mr-2 animate-spin" />
+                  清理中...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4 mr-2" />
+                  清理过期
+                </>
+              )}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => setCreateDialogOpen(true)}
+              disabled={isCreating}
+            >
+              {isCreating ? (
+                <>
+                  <Clock className="w-4 h-4 mr-2 animate-spin" />
+                  创建中...
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4 mr-2" />
+                  手动备份
+                </>
+              )}
+            </Button>
+          </div>
         }
       />
 
-      {/* 磁盘使用情况 */}
       <div className="mt-4 mb-4 rounded-lg border border-border bg-muted/40 p-4">
         <div className="flex items-center justify-between mb-2">
           <span className="text-sm font-medium text-foreground/90">磁盘使用情况</span>
@@ -239,33 +284,27 @@ export function BackupHistorySection({
                 ? 'bg-red-600'
                 : diskUsage.percentage > 70
                   ? 'bg-yellow-500'
-                  : 'bg-blue-600'
+                  : 'bg-primary'
             }`}
             style={{ width: `${Math.min(diskUsage.percentage, 100)}%` }}
           />
         </div>
-        <div className="mt-2 text-xs text-muted-foreground">
-          {diskUsage.percentage > 90 && (
-            <div className="flex items-center text-red-600 dark:text-red-300">
-              <AlertCircle className="w-4 h-4 mr-1" />
-              磁盘空间不足，请及时清理旧备份
-            </div>
-          )}
-        </div>
+        {diskUsage.percentage > 90 && (
+          <div className="mt-2 flex items-center text-xs text-destructive">
+            <AlertCircle className="w-4 h-4 mr-1" />
+            磁盘空间不足，请及时清理旧备份
+          </div>
+        )}
       </div>
 
-      {/* 备份列表 */}
       {backups.length === 0 ? (
-        <EmptyState
-          title="暂无备份记录"
-          icon={Database}
-        />
+        <EmptyState title="暂无备份记录" icon={Database} />
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/40">
-                <th className="px-4 py-3 text-left font-medium text-foreground/90">文件名</th>
+                <th className="px-4 py-3 text-left font-medium text-foreground/90">文件名与内容</th>
                 <th className="px-4 py-3 text-left font-medium text-foreground/90">大小</th>
                 <th className="px-4 py-3 text-left font-medium text-foreground/90">类型</th>
                 <th className="px-4 py-3 text-left font-medium text-foreground/90">状态</th>
@@ -275,93 +314,144 @@ export function BackupHistorySection({
                 <th className="px-4 py-3 text-right font-medium text-foreground/90">操作</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-              {backups.map((backup) => (
-                <tr key={backup.id} className="hover:bg-muted/40">
-                  <td className="px-4 py-3">
-                    <div className="flex items-center">
-                      <Database className="w-4 h-4 mr-2 text-muted-foreground/80" />
-                      <span className="font-mono text-xs">{backup.fileName}</span>
-                    </div>
-                    {backup.errorMessage && (
-                      <div className="mt-1 text-xs text-red-600">{backup.errorMessage}</div>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">{formatFileSize(backup.fileSize)}</td>
-                  <td className="px-4 py-3">
-                    <TypeBadge type={backup.backupType} />
-                  </td>
-                  <td className="px-4 py-3">
-                    <StatusBadge status={backup.status} />
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">{formatDateTime(backup.createdAt)}</td>
-                  <td className="px-4 py-3 text-muted-foreground">{formatDuration(backup.duration)}</td>
-                  <td className="px-4 py-3 text-muted-foreground">{backup.createdBy}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end space-x-2">
-                      {backup.status === 'success' && (
-                        <>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleDownload(backup.id, backup.fileName)}
-                            aria-label={`下载备份 ${backup.fileName}`}
-                            title="下载备份"
-                          >
-                            <Download className="w-4 h-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleRequestRestore(backup.id, backup.fileName)}
-                            disabled={Boolean(restorePending)}
-                            aria-label={`恢复备份 ${backup.fileName}`}
-                            title="恢复备份"
-                          >
-                            <RotateCcw className="w-4 h-4" />
-                          </Button>
-                        </>
+            <tbody className="divide-y divide-border">
+              {backups.map((backup) => {
+                const isRowDownloading = activeDownloadingId === backup.id
+                const isRowValidating = activeValidatingId === backup.id
+                const isRowDeleting = Boolean((isDeleting || deletePending) && deleteTarget?.id === backup.id)
+
+                return (
+                  <tr key={backup.id} className="hover:bg-muted/40">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center">
+                        <Database className="w-4 h-4 mr-2 shrink-0 text-muted-foreground/80" />
+                        <span className="font-mono text-xs text-foreground">{backup.fileName}</span>
+                      </div>
+                      <BackupContentBadges record={backup} />
+                      {backup.description && (
+                        <div className="mt-1 text-xs text-muted-foreground">{backup.description}</div>
                       )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleRequestDelete(backup.id, backup.fileName)}
-                        disabled={Boolean((isDeleting || deletePending) && deletingId === backup.id)}
-                        aria-label={`删除备份 ${backup.fileName}`}
-                        title="删除备份"
-                      >
-                        <Trash2
-                          className={`w-4 h-4 ${deletingId === backup.id ? 'animate-spin' : ''}`}
-                        />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                      {backup.errorMessage && (
+                        <div className="mt-1 text-xs text-destructive">{backup.errorMessage}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-muted-foreground">{formatFileSize(backup.fileSize)}</td>
+                    <td className="px-4 py-3">
+                      <Badge variant={backup.backupType === 'auto' ? 'secondary' : 'outline'}>
+                        {backup.backupType === 'auto' ? '自动' : '手动'}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusBadge status={backup.status} />
+                    </td>
+                    <td className="px-4 py-3 text-muted-foreground">
+                      {formatDateTimeYMDHMS(backup.createdAt)}
+                    </td>
+                    <td className="px-4 py-3 text-muted-foreground">{formatDuration(backup.duration)}</td>
+                    <td className="px-4 py-3 text-muted-foreground">{backup.createdBy}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center justify-end space-x-1">
+                        {backup.status === 'success' && (
+                          <>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => void handleDownload(backup.id, backup.fileName)}
+                              disabled={isRowDownloading}
+                              aria-label={`下载备份 ${backup.fileName}`}
+                              title="下载备份"
+                            >
+                              {isRowDownloading ? (
+                                <Clock className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Download className="w-4 h-4" />
+                              )}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => void handleValidate(backup.id)}
+                              disabled={isRowValidating || !onValidateBackup}
+                              aria-label={`校验备份 ${backup.fileName}`}
+                              title="校验备份"
+                            >
+                              {isRowValidating ? (
+                                <Clock className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <ShieldCheck className="w-4 h-4" />
+                              )}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setRestoreTarget(backup)}
+                              disabled={restorePending || isRestoring}
+                              aria-label={`恢复备份 ${backup.fileName}`}
+                              title="恢复备份"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                            </Button>
+                          </>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setDeleteTarget(backup)}
+                          disabled={isRowDeleting}
+                          aria-label={`删除备份 ${backup.fileName}`}
+                          title="删除备份"
+                        >
+                          <Trash2 className={`w-4 h-4 ${isRowDeleting ? 'animate-spin' : ''}`} />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
       )}
 
+      <CreateBackupDialog
+        open={createDialogOpen}
+        onOpenChange={setCreateDialogOpen}
+        defaultConfig={config ?? DEFAULT_DIALOG_CONFIG}
+        isSubmitting={isCreating}
+        onConfirm={handleConfirmCreate}
+      />
+
+      <RestoreBackupDialog
+        open={Boolean(restoreTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRestoreTarget(null)
+        }}
+        record={restoreTarget}
+        isSubmitting={restorePending || isRestoring}
+        onConfirm={handleConfirmRestore}
+      />
+
       <SettingsConfirmDialog
-        open={confirmOpen}
-        onOpenChange={handleConfirmOpenChange}
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null)
+        }}
         tone="danger"
-        title={confirmKind === 'restore' ? '确认恢复备份？' : '确认删除备份？'}
+        title="确认删除备份？"
         description={
-          confirmKind === 'restore'
-            ? confirmTarget
-              ? `将恢复备份“${confirmTarget.fileName}”。\n\n当前版本仅支持恢复系统配置（settings），将覆盖当前配置。\n\n此操作不可逆，请谨慎操作。`
-              : '当前版本仅支持恢复系统配置（settings），将覆盖当前配置。此操作不可逆，请谨慎操作。'
-            : confirmTarget
-              ? `将永久删除备份“${confirmTarget.fileName}”。\n\n此操作不可撤销，请谨慎操作。`
-              : '此操作不可撤销，请谨慎操作。'
+          deleteTarget
+            ? `将永久删除备份“${deleteTarget.fileName}”。\n\n此操作不可撤销，请谨慎操作。`
+            : '此操作不可撤销，请谨慎操作。'
         }
-        confirmText={confirmKind === 'restore' ? '确认恢复' : '确认删除'}
+        confirmText="确认删除"
         cancelText="取消"
-        confirmLoading={Boolean(confirmKind === 'restore' ? restorePending : deletePending || isDeleting)}
-        confirmDisabled={Boolean(!confirmKind || !confirmTarget)}
-        onConfirm={() => void handleConfirm()}
+        confirmLoading={deletePending || isDeleting}
+        confirmDisabled={!deleteTarget}
+        onConfirm={() => void handleConfirmDelete()}
       />
     </section>
   )

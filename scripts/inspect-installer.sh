@@ -1667,13 +1667,13 @@ BACKUPEOF
         systemctl restart "$BACKEND_UNIT" || rollback_upgrade "systemctl restart ${BACKEND_UNIT} 失败"
 
         local ok=false health_body=""
-        for _ in $(seq 1 30); do
+        for _ in $(seq 1 45); do
             if health_body="$(curl -fsS --max-time 3 "http://127.0.0.1:${effective_be_port}/health" 2>/dev/null)"; then
                 ok=true; break
             fi
             sleep 2
         done
-        [[ "$ok" == true ]] || rollback_upgrade "后端 60 秒内健康检查未就绪"
+        [[ "$ok" == true ]] || rollback_upgrade "后端 90 秒内健康检查未就绪（http://127.0.0.1:${effective_be_port}/health）"
 
         local live
         live="$(extract_version_from_json "$health_body")"

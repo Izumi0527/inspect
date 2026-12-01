@@ -38,12 +38,15 @@ type SystemBackup struct {
 	Description     *string    `gorm:"column:description"`
 	IncludeDatabase bool       `gorm:"column:include_database"`
 	IncludeSettings bool       `gorm:"column:include_settings"`
+	IncludeDevices  bool       `gorm:"column:include_devices;default:true"`
 	IncludeLogs     bool       `gorm:"column:include_logs"`
 	IncludeFiles    bool       `gorm:"column:include_files"`
 	FilePath        *string    `gorm:"column:file_path;size:500"`
 	FileSize        *int64     `gorm:"column:file_size"`
 	FileChecksum    *string    `gorm:"column:file_checksum;size:100"`
 	CompressionType *string    `gorm:"column:compression_type;size:20"`
+	DeviceCount     int        `gorm:"column:device_count;default:0"`
+	ConfigFileCount int        `gorm:"column:config_file_count;default:0"`
 	Status          string     `gorm:"column:status;size:20"`
 	Progress        int        `gorm:"column:progress"`
 	ErrorMessage    *string    `gorm:"column:error_message"`
