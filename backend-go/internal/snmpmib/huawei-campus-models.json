@@ -363,13 +363,13 @@
       "display_name": "Huawei S2700 Series",
       "layer": "access",
       "form_factor": "fixed",
-      "platforms": ["V200"],
+      "platforms": ["V100", "V200"],
       "release_year": 2011,
       "model_prefixes": ["S2700"],
       "sys_object_ids": [],
       "primary_cpu_mib": "HUAWEI-ENTITY-EXTENT-MIB::hwEntityCpuUsage",
       "primary_memory_mib": "HUAWEI-ENTITY-EXTENT-MIB::hwEntityMemUsage",
-      "notes": "园区经典百兆接入交换机（SI/EI），VRP V200 平台。"
+      "notes": "园区经典百兆接入交换机（SI/EI），支持 V100/V200 平台；入门级 SI 机型无内置温度传感器。"
     },
     {
       "series": "S2710",

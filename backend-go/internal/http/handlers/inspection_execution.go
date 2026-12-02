@@ -18,6 +18,7 @@ import (
 	"github.com/your-org/inspect-system/backend-go/internal/devices"
 	"github.com/your-org/inspect-system/backend-go/internal/inspection"
 	"github.com/your-org/inspect-system/backend-go/internal/settings"
+	"github.com/your-org/inspect-system/backend-go/internal/snmpmib"
 	"github.com/your-org/inspect-system/backend-go/internal/ws"
 )
 
@@ -674,8 +675,9 @@ func (h InspectionHandler) executeCheckItems(
 	results := make([]inspection.Result, 0)
 	total := len(checkItems)
 
-	// 采集 SNMP 指标（如果设备支持 SNMP）
+	// 采集 SNMP 指标（如果设备支持 SNMP），对华为系缺失的系统指标执行单次 CLI 会话回退补全
 	snmpMetrics := collectInspectionSNMPMetrics(execCtx, h.SNMPCollector, device, probeResult, h.Logger)
+	snmpMetrics, cliSystemState := h.enrichHuaweiSystemMetricsViaCLI(execCtx, device, probeResult, snmpMetrics, checkItems)
 
 	for _, item := range checkItems {
 		if execCtx.Err() != nil {
@@ -706,7 +708,7 @@ func (h InspectionHandler) executeCheckItems(
 			case "icmp", "ping":
 				h.executeICMPCheck(&result, probeResult)
 			case "snmp":
-				h.executeSNMPCheckWithDevice(execCtx, &result, device, probeResult, snmpMetrics, item)
+				h.executeSNMPCheckWithContext(execCtx, &result, device, probeResult, snmpMetrics, item, cliSystemState)
 			case "ssh":
 				h.executeSSHCheck(execCtx, &result, device, item)
 			case "http", "https":
@@ -805,12 +807,156 @@ func (h InspectionHandler) executeICMPCheck(result *inspection.Result, probeResu
 	}
 }
 
+type cliSystemFallbackState struct {
+	attempted bool
+	sources   map[string]string
+}
+
+func (h InspectionHandler) enrichHuaweiSystemMetricsViaCLI(
+	ctx context.Context,
+	device *devices.Device,
+	probeResult *devices.ProbeResult,
+	snmpMetrics *devices.SNMPMetrics,
+	checkItems []map[string]interface{},
+) (*devices.SNMPMetrics, cliSystemFallbackState) {
+	if device == nil || probeResult == nil || !probeResult.SnmpReachable {
+		return snmpMetrics, cliSystemFallbackState{}
+	}
+	needCPU, needMem, needTemp := missingHuaweiSystemMetricsForItems(snmpMetrics, checkItems)
+	if !needCPU && !needMem && !needTemp {
+		return snmpMetrics, cliSystemFallbackState{}
+	}
+	return h.runHuaweiSystemCLIFallback(ctx, device, snmpMetrics, needCPU, needMem, needTemp)
+}
+
+func missingHuaweiSystemMetricsForItems(metrics *devices.SNMPMetrics, checkItems []map[string]interface{}) (needCPU, needMem, needTemp bool) {
+	hasCPU, hasMem, hasTemp := false, false, false
+	for _, item := range checkItems {
+		if strings.ToLower(strings.TrimSpace(readString(item, "type"))) != "snmp" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(readString(item, "metric"))) {
+		case "cpu":
+			hasCPU = true
+		case "memory":
+			hasMem = true
+		case "temperature":
+			hasTemp = true
+		}
+	}
+	needCPU = hasCPU && (metrics == nil || metrics.CPUUsage == nil)
+	needMem = hasMem && (metrics == nil || metrics.MemoryUsage == nil)
+	needTemp = hasTemp && (metrics == nil || metrics.Temperature == nil)
+	return needCPU, needMem, needTemp
+}
+
+func (h InspectionHandler) runHuaweiSystemCLIFallback(
+	ctx context.Context,
+	device *devices.Device,
+	base *devices.SNMPMetrics,
+	needCPU, needMem, needTemp bool,
+) (*devices.SNMPMetrics, cliSystemFallbackState) {
+	if ctx != nil && ctx.Err() != nil {
+		return base, cliSystemFallbackState{}
+	}
+	state := cliSystemFallbackState{attempted: true}
+	if device == nil || (!needCPU && !needMem && !needTemp) {
+		return base, state
+	}
+	effectiveVendor := resolveEffectiveDeviceVendor(device, base)
+	if !snmpmib.IsHuaweiFamilyVendor(effectiveVendor) {
+		return base, state
+	}
+	target, ok := devices.BuildDeviceCLITarget(device)
+	if !ok {
+		return base, state
+	}
+	cliMetrics, err := devices.CollectSystemMetricsViaCLIWithRunner(
+		ctx, target, effectiveVendor, needCPU, needMem, needTemp, h.HostKeys, h.CLIShellRunner, 10*time.Second,
+	)
+	if err != nil && h.Logger != nil {
+		h.Logger.Warn("CLI fallback for Huawei system metrics failed", zap.Int("device_id", device.ID), zap.String("error", sanitizeCLIError(err, device)))
+	}
+	if cliMetrics == nil {
+		return base, state
+	}
+	return mergeCLISystemMetrics(base, cliMetrics, needCPU, needMem, needTemp)
+}
+
+func mergeCLISystemMetrics(
+	base *devices.SNMPMetrics,
+	cli *devices.CLISystemMetrics,
+	needCPU, needMem, needTemp bool,
+) (*devices.SNMPMetrics, cliSystemFallbackState) {
+	merged := &devices.SNMPMetrics{}
+	if base != nil {
+		*merged = *base
+	}
+	sources := make(map[string]string)
+	if needCPU && cli.CPUUsage != nil {
+		merged.CPUUsage = cli.CPUUsage
+		sources["cpu"] = cli.Sources["cpu"]
+	}
+	if needMem && cli.MemoryUsage != nil {
+		merged.MemoryUsage = cli.MemoryUsage
+		merged.MemoryTotal = cli.MemoryTotal
+		merged.MemoryUsed = cli.MemoryUsed
+		sources["memory"] = cli.Sources["memory"]
+	}
+	if needTemp && cli.Temperature != nil {
+		merged.Temperature = cli.Temperature
+		sources["temperature"] = cli.Sources["temperature"]
+	}
+	return merged, cliSystemFallbackState{attempted: true, sources: sources}
+}
+
+func applyCLISystemSource(result *inspection.Result, cliCmd string) {
+	if result == nil || cliCmd == "" {
+		return
+	}
+	result.Details = addDetailsField(result.Details, "source", "cli_fallback")
+	result.Details = addDetailsField(result.Details, "cli_command", cliCmd)
+	if result.Message != nil {
+		msg := *result.Message + fmt.Sprintf("（通过 CLI %s 回退采集）", cliCmd)
+		result.Message = &msg
+	}
+}
+
+func (h InspectionHandler) evaluateSystemMetricWithCLIFallback(
+	ctx context.Context,
+	result *inspection.Result,
+	device *devices.Device,
+	snmpMetrics *devices.SNMPMetrics,
+	metric string,
+	warningThreshold, criticalThreshold float64,
+	cliState cliSystemFallbackState,
+) {
+	switch metric {
+	case "cpu":
+		if !cliState.attempted && (snmpMetrics == nil || snmpMetrics.CPUUsage == nil) {
+			snmpMetrics, cliState = h.runHuaweiSystemCLIFallback(ctx, device, snmpMetrics, true, false, false)
+		}
+		h.checkCPUMetric(result, snmpMetrics, warningThreshold, criticalThreshold)
+	case "memory":
+		if !cliState.attempted && (snmpMetrics == nil || snmpMetrics.MemoryUsage == nil) {
+			snmpMetrics, cliState = h.runHuaweiSystemCLIFallback(ctx, device, snmpMetrics, false, true, false)
+		}
+		h.checkMemoryMetric(result, snmpMetrics, warningThreshold, criticalThreshold)
+	case "temperature":
+		if !cliState.attempted && (snmpMetrics == nil || snmpMetrics.Temperature == nil) {
+			snmpMetrics, cliState = h.runHuaweiSystemCLIFallback(ctx, device, snmpMetrics, false, false, true)
+		}
+		h.checkTemperatureMetric(result, device, snmpMetrics, warningThreshold, criticalThreshold)
+	}
+	applyCLISystemSource(result, cliState.sources[metric])
+}
+
 // executeSNMPCheck 执行 SNMP 检查（保留签名以兼容现有白盒单测）。
 func (h InspectionHandler) executeSNMPCheck(result *inspection.Result, probeResult *devices.ProbeResult, snmpMetrics *devices.SNMPMetrics, checkItem map[string]interface{}) {
 	h.executeSNMPCheckWithDevice(context.Background(), result, nil, probeResult, snmpMetrics, checkItem)
 }
 
-// executeSNMPCheckWithDevice 执行 SNMP 检查并在电源 MIB 缺失时支持按设备凭据回退 CLI 采集。
+// executeSNMPCheckWithDevice 执行 SNMP 检查并在电源/系统指标 MIB 缺失时支持按设备凭据回退 CLI 采集。
 func (h InspectionHandler) executeSNMPCheckWithDevice(
 	ctx context.Context,
 	result *inspection.Result,
@@ -818,6 +964,18 @@ func (h InspectionHandler) executeSNMPCheckWithDevice(
 	probeResult *devices.ProbeResult,
 	snmpMetrics *devices.SNMPMetrics,
 	checkItem map[string]interface{},
+) {
+	h.executeSNMPCheckWithContext(ctx, result, device, probeResult, snmpMetrics, checkItem, cliSystemFallbackState{})
+}
+
+func (h InspectionHandler) executeSNMPCheckWithContext(
+	ctx context.Context,
+	result *inspection.Result,
+	device *devices.Device,
+	probeResult *devices.ProbeResult,
+	snmpMetrics *devices.SNMPMetrics,
+	checkItem map[string]interface{},
+	cliState cliSystemFallbackState,
 ) {
 	// 顶层探测失败时尚未进入 metric 分支，参考标准先落"SNMP 响应正常"
 	//（此时判定依据正是 SNMP 必须可达）；进入具体 metric 分支后由各
@@ -846,12 +1004,8 @@ func (h InspectionHandler) executeSNMPCheckWithDevice(
 	// 按检查项的 metric 字段分派到具体指标（稳定键，不再依赖中文名称关键词，改名不影响分派）。
 	metric := strings.ToLower(strings.TrimSpace(readString(checkItem, "metric")))
 	switch metric {
-	case "cpu":
-		h.checkCPUMetric(result, snmpMetrics, warningThreshold, criticalThreshold)
-	case "memory":
-		h.checkMemoryMetric(result, snmpMetrics, warningThreshold, criticalThreshold)
-	case "temperature":
-		h.checkTemperatureMetric(result, snmpMetrics, warningThreshold, criticalThreshold)
+	case "cpu", "memory", "temperature":
+		h.evaluateSystemMetricWithCLIFallback(ctx, result, device, snmpMetrics, metric, warningThreshold, criticalThreshold, cliState)
 	case "uptime":
 		h.checkUptimeMetric(result, snmpMetrics)
 	case "interface", "interfaces":
@@ -1118,8 +1272,8 @@ func (h InspectionHandler) checkInterfaceMetric(result *inspection.Result, metri
 	result.Message = &msg
 }
 
-// checkTemperatureMetric 检查温度
-func (h InspectionHandler) checkTemperatureMetric(result *inspection.Result, metrics *devices.SNMPMetrics, warningThreshold, criticalThreshold float64) {
+// checkTemperatureMetric 检查温度；对无内置温度传感器的华为入门级机型标记为 not_applicable。
+func (h InspectionHandler) checkTemperatureMetric(result *inspection.Result, device *devices.Device, metrics *devices.SNMPMetrics, warningThreshold, criticalThreshold float64) {
 	if warningThreshold == 0 {
 		warningThreshold = 60
 	}
@@ -1130,6 +1284,19 @@ func (h InspectionHandler) checkTemperatureMetric(result *inspection.Result, met
 	result.Details = buildThresholdDetails("temperature", warningThreshold, criticalThreshold, "C")
 
 	if metrics == nil || metrics.Temperature == nil {
+		effectiveVendor := resolveEffectiveDeviceVendor(device, metrics)
+		effectiveModel := resolveEffectiveDeviceModel(device, metrics)
+		if devices.IsHuaweiNoTemperatureSensorModel(effectiveVendor, effectiveModel) {
+			result.Status = "not_applicable"
+			result.ActualValue = stringPtr("不适用（无温度传感器）")
+			result.Message = stringPtr(fmt.Sprintf(
+				"机型 %s 未内置温度传感器，不支持通过 SNMP 或 CLI 采集设备温度",
+				effectiveModel,
+			))
+			result.Details = addDetailsField(result.Details, "reason", "no_temperature_sensor")
+			result.Details = addDetailsField(result.Details, "model", effectiveModel)
+			return
+		}
 		result.Status = "skip"
 		result.Message = stringPtr("无法获取温度数据")
 		return

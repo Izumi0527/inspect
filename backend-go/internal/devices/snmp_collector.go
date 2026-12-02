@@ -1342,6 +1342,8 @@ var (
 	sysDescrVersionRe      = regexp.MustCompile(`(?i)\bversion\s+([A-Za-z0-9][A-Za-z0-9._-]{0,30})`)
 	huaweiV600PlatformRe   = regexp.MustCompile(`(?i)\bV600(?:R\d+[A-Za-z0-9]*)?\b`)
 	huaweiV200PlatformRe   = regexp.MustCompile(`(?i)\bV200(?:R\d+[A-Za-z0-9]*)?\b`)
+	huaweiV100PlatformRe   = regexp.MustCompile(`(?i)\bV100(?:R\d+[A-Za-z0-9]*)?\b`)
+	sysDescrBrandModelRe   = regexp.MustCompile(`(?i)\b(?:CloudEngine|Quidway|FutureMatrix)\s+([A-Za-z][A-Za-z0-9]*(?:[-_/][A-Za-z0-9]+)+)\b`)
 	// 型号样式：字母开头、无空格、且至少含一段 -/_ 分隔的后缀（板型标识），
 	// 例如 S5700-28C-HI、AR2220-S。要求分隔后缀是为了把 "Linux"、"Huawei"
 	// 这类首行普通单词挡在外面。
@@ -1405,7 +1407,7 @@ func parseDeviceIdentityFromSysDescr(sysDescr string) (model string, version str
 	return model, ""
 }
 
-// DetectHuaweiPlatform 根据软件版本或 sysDescr 识别华为软件平台（"V600" / "V200" / ""）。
+// DetectHuaweiPlatform 根据软件版本或 sysDescr 识别华为软件平台（"V600" / "V200" / "V100" / ""）。
 func DetectHuaweiPlatform(version, sysDescr string) string {
 	for _, candidate := range []string{version, sysDescr} {
 		trimmed := strings.TrimSpace(candidate)
@@ -1418,22 +1420,50 @@ func DetectHuaweiPlatform(version, sysDescr string) string {
 		if huaweiV200PlatformRe.MatchString(trimmed) {
 			return "V200"
 		}
+		if huaweiV100PlatformRe.MatchString(trimmed) {
+			return "V100"
+		}
 	}
 	return ""
 }
 
-// extractModelFromSysDescrHead 在 sysDescr 开头形如型号时返回它，否则返回空。
-//
-// 取"首个空白分隔的 token"（遇到 CloudEngine / Quidway 品牌前缀时取第二个 token）
-// 而非严格意义的首行：sysDescr 经 formatSNMPValue 会把 \r\n 压成空格（probe.go 为单行展示
-// 做的清洗），换行边界已不可依赖，但完整型号仍稳定处在最前。Cisco/Linux 那类开头是普通单词
-// （"Cisco"、"Linux"）的设备会因缺少 -/_ 板型后缀而落空，回退其它策略。
+// extractModelFromSysDescrHead 从 sysDescr 逐行提取精确型号（跳过 Copyright 行，剥离品牌前缀）；
+// 若全行均未命中（例如经 formatSNMPValue 压成单行），再回退匹配显式品牌前缀后的完整型号。
 func extractModelFromSysDescrHead(sysDescr string) string {
-	head := sysDescr
-	if idx := strings.IndexAny(head, "\r\n"); idx >= 0 {
-		head = head[:idx]
+	for idx, rawLine := range strings.Split(sysDescr, "\n") {
+		line := strings.TrimSpace(strings.TrimRight(rawLine, "\r"))
+		if line == "" {
+			continue
+		}
+		if idx > 0 && strings.HasPrefix(strings.ToLower(line), "copyright") {
+			continue
+		}
+		if model := extractModelFromSysDescrLine(line); model != "" {
+			if idx > 0 && !containsASCIIDigit(model) {
+				continue
+			}
+			return model
+		}
 	}
-	fields := strings.Fields(head)
+	if m := sysDescrBrandModelRe.FindStringSubmatch(sysDescr); len(m) == 2 {
+		if len(m[1]) >= 2 && len(m[1]) <= 40 {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+func containsASCIIDigit(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+func extractModelFromSysDescrLine(line string) string {
+	fields := strings.Fields(line)
 	if len(fields) == 0 {
 		return ""
 	}

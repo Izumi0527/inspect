@@ -48,7 +48,7 @@ var (
 		"fixed": {}, "modular": {},
 	}
 	validHuaweiPlatforms = map[string]struct{}{
-		"V200": {}, "V600": {},
+		"V100": {}, "V200": {}, "V600": {},
 	}
 	genericHuaweiRootOIDs = map[string]struct{}{
 		"1.3.6.1.4.1.2011":       {},

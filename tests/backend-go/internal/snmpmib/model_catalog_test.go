@@ -43,6 +43,8 @@ func TestHuaweiModelCatalog_LookupModel(t *testing.T) {
 		{"S5736-S 电口", "S5736-S24T4XC", true, "S5736-S", "access", "fixed", "V200"},
 		{"S5736-S U口", "S5736-S48U4XC", true, "S5736-S", "access", "fixed", "V600"},
 		{"S1720 入门接入", "S1720-28GFR-4TP", true, "S1720", "access", "fixed", "V200"},
+		{"S2700 V100 平台", "S2700-9TP-SI-AC", true, "S2700", "access", "fixed", "V100"},
+		{"S2700 V200 平台", "Quidway S2700-26TP-EI-AC", true, "S2700", "access", "fixed", "V200"},
 		{"S2750 百兆PoE", "S2750-20TP-PWR-EI-AC", true, "S2750", "access", "fixed", "V200"},
 		{"S5700 经典接入", "S5700-28P-LI-AC", true, "S5700", "access", "fixed", "V200"},
 		{"S5700S 最长前缀优先不被 S5700 抢占", "S5700S-28P-LI-AC", true, "S5700S", "access", "fixed", "V200"},

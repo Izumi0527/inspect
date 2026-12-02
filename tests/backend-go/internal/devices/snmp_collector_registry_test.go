@@ -1186,3 +1186,72 @@ func TestCollectComponentsWithDeviceContext_S5736RealFixture(t *testing.T) {
 		}
 	})
 }
+
+func TestHuaweiVRP5xLegacyLswAndEntityTempCandidatesFallback(t *testing.T) {
+	registry, err := snmpmib.DefaultRegistry()
+	if err != nil {
+		t.Fatalf("DefaultRegistry() error = %v", err)
+	}
+	collector := devices.NewSNMPCollectorWithRegistry(zap.NewNop(), registry)
+
+	t.Run("CPU 回退命中 huawei_lsw_cpu_5sec", func(t *testing.T) {
+		lswCPU5SecOID := "1.3.6.1.4.1.2011.6.1.1.1.2"
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				lswCPU5SecOID: {
+					{Name: lswCPU5SecOID + ".0", Type: gosnmp.Gauge32, Value: uint(17)},
+				},
+			},
+		}
+		candidates := resolveMetricCandidates(collector, "cpu_usage", "huawei")
+		got := collectCPUFromCandidates(client, candidates, nil)
+		if got == nil || *got != 17.0 {
+			t.Fatalf("cpu = %v, want 17.0 via huawei_lsw_cpu_5sec", got)
+		}
+	})
+
+	t.Run("内存回退命中 huawei_lsw_mem", func(t *testing.T) {
+		lswMemSizeOID := "1.3.6.1.4.1.2011.6.1.2.1.1.2"
+		lswMemFreeOID := "1.3.6.1.4.1.2011.6.1.2.1.1.3"
+		const totalBytes = int64(134217728)
+		const freeBytes = int64(77594624)
+		const wantUsed = totalBytes - freeBytes
+		wantUsage := float64(wantUsed) / float64(totalBytes) * 100.0
+
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				lswMemSizeOID: {
+					{Name: lswMemSizeOID + ".0", Type: gosnmp.Gauge32, Value: uint64(totalBytes)},
+				},
+				lswMemFreeOID: {
+					{Name: lswMemFreeOID + ".0", Type: gosnmp.Gauge32, Value: uint64(freeBytes)},
+				},
+			},
+		}
+		candidates := resolveMetricCandidates(collector, "memory_usage", "huawei")
+		usage, total, used := collectMemoryFromCandidates(client, candidates, nil)
+		if usage == nil || total == nil || used == nil {
+			t.Fatalf("memory = (%v, %v, %v), want all non-nil via huawei_lsw_mem", usage, total, used)
+		}
+		if math.Abs(*usage-wantUsage) > 1e-6 || *total != totalBytes || *used != wantUsed {
+			t.Fatalf("memory = (usage=%v, total=%d, used=%d), want (%v, %d, %d)", *usage, *total, *used, wantUsage, totalBytes, wantUsed)
+		}
+	})
+
+	t.Run("温度回退命中 huawei_entity_temp_value", func(t *testing.T) {
+		entityTempValueOID := "1.3.6.1.4.1.2011.5.25.31.1.1.8.1.6"
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				entityTempValueOID: {
+					{Name: entityTempValueOID + ".1", Type: gosnmp.Integer, Value: 39},
+					{Name: entityTempValueOID + ".2", Type: gosnmp.Integer, Value: 44},
+				},
+			},
+		}
+		candidates := resolveMetricCandidates(collector, "temperature", "huawei")
+		got := collectTemperatureFromCandidates(client, candidates)
+		if got == nil || *got != 44.0 {
+			t.Fatalf("temperature = %v, want 44.0 via huawei_entity_temp_value", got)
+		}
+	})
+}

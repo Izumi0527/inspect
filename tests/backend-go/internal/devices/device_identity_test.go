@@ -109,6 +109,30 @@ func TestParseDeviceIdentityFromSysDescr(t *testing.T) {
 			wantVersion: "V600R024C00SPC500",
 		},
 		{
+			name:        "华为 S2700-9TP-SI-AC 多行 sysDescr：跳过 Copyright 行并剥离 Quidway 前缀",
+			sysDescr:    "VRP (R) software, Version 5.70 (S2700 V100R006C05)\nCopyright (C) 2003-2013 HUAWEI TECH CO., LTD\nQuidway S2700-9TP-SI-AC Routing Switch",
+			wantModel:   "S2700-9TP-SI-AC",
+			wantVersion: "V100R006C05",
+		},
+		{
+			name:        "华为 S2700-9TP-SI-AC 单行化后仍提取完整型号",
+			sysDescr:    "VRP (R) software, Version 5.70 (S2700 V100R006C05) Copyright (C) 2003-2013 HUAWEI TECH CO., LTD Quidway S2700-9TP-SI-AC Routing Switch",
+			wantModel:   "S2700-9TP-SI-AC",
+			wantVersion: "V100R006C05",
+		},
+		{
+			name:        "多行 sysDescr 含 Multi-Chassis 非型号行不误提取",
+			sysDescr:    "Huawei Versatile Routing Platform Software\nMulti-Chassis Switch\nVRP (R) software, Version 5.170 (S5700-28P-LI-AC V200R019C00SPC500)",
+			wantModel:   "S5700-28P-LI-AC",
+			wantVersion: "V200R019C00SPC500",
+		},
+		{
+			name:        "多行 sysDescr 仅有 Multi-Chassis 等无数字连词时型号留空",
+			sysDescr:    "Huawei Versatile Routing Platform Software\nMulti-Chassis Switch\nNon-volatile memory",
+			wantModel:   "",
+			wantVersion: "",
+		},
+		{
 			name:        "空串返回空",
 			sysDescr:    "   ",
 			wantModel:   "",
@@ -269,6 +293,18 @@ func TestDetectHuaweiPlatform(t *testing.T) {
 			version:  "",
 			sysDescr: "CloudEngine S5736-S24S4XC\r\nHuawei Versatile Routing Platform Software\r\nVRP (R) software, Version 5.170 (S5736-S V200R021C00SPC100)",
 			want:     "V200",
+		},
+		{
+			name:     "V100 版本串识别",
+			version:  "V100R006C05",
+			sysDescr: "",
+			want:     "V100",
+		},
+		{
+			name:     "仅 sysDescr 含 V100",
+			version:  "",
+			sysDescr: "VRP (R) software, Version 5.70 (S2700 V100R006C05)\nCopyright (C) 2003-2013 HUAWEI TECH CO., LTD\nQuidway S2700-9TP-SI-AC Routing Switch",
+			want:     "V100",
 		},
 		{
 			name:     "非华为设备返回空串",
