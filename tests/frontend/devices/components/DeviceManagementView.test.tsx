@@ -88,11 +88,13 @@ jest.mock("@/components/layout", () => ({
   AppLayout: ({
     children,
     title,
+    alertCount,
   }: {
     children: React.ReactNode;
     title?: string;
+    alertCount?: number;
   }) => (
-    <div>
+    <div data-testid="app-layout" data-alert-count={alertCount ?? 0}>
       <h1>{title}</h1>
       {children}
     </div>
@@ -430,7 +432,7 @@ describe("DeviceManagementView", () => {
     jest.useRealTimers();
   });
 
-  it("应随轮询周期刷新统计卡片数据", async () => {
+  it("应随轮询周期刷新顶栏告警统计数据", async () => {
     jest.useFakeTimers();
 
     render(<DeviceManagementView />);
@@ -447,17 +449,19 @@ describe("DeviceManagementView", () => {
     expect(fetchDeviceStats).toHaveBeenCalledTimes(2);
   });
 
-  it("应展示与新页面一致的统计卡片文案", async () => {
+  it("不再渲染顶部 5 张统计卡片，但仍保留 fetchDeviceStats 供顶栏告警角标使用", async () => {
     render(<DeviceManagementView />);
 
     await waitFor(() => {
-      expect(screen.getByText("总设备数")).toBeInTheDocument();
+      expect(fetchDeviceStats).toHaveBeenCalled();
+      expect(screen.getByTestId("app-layout")).toHaveAttribute("data-alert-count", "2");
     });
 
-    expect(screen.getByText("在线设备")).toBeInTheDocument();
-    expect(screen.getByText("离线设备")).toBeInTheDocument();
-    expect(screen.getByText("告警设备")).toBeInTheDocument();
-    expect(screen.getByText("总告警数")).toBeInTheDocument();
+    expect(screen.queryByText("总设备数")).not.toBeInTheDocument();
+    expect(screen.queryByText("在线设备")).not.toBeInTheDocument();
+    expect(screen.queryByText("离线设备")).not.toBeInTheDocument();
+    expect(screen.queryByText("告警设备")).not.toBeInTheDocument();
+    expect(screen.queryByText("总告警数")).not.toBeInTheDocument();
   });
 
   it("下载模板 CSV 应只包含一行注明模板的数据", async () => {

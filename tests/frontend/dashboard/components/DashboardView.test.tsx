@@ -34,10 +34,6 @@ jest.mock('@/features/dashboard/components/DashboardHeader', () => ({
   DashboardHeader: () => <div data-testid="dashboard-header" />,
 }))
 
-jest.mock('@/features/dashboard/components/StatsGrid', () => ({
-  StatsGrid: () => <div data-testid="stats-grid" />,
-}))
-
 const mockActiveAlertsCard = jest.fn()
 jest.mock('@/features/dashboard/components/ActiveAlertsCard', () => ({
   ActiveAlertsCard: (props: Record<string, unknown>) => {
@@ -81,7 +77,6 @@ describe('DashboardView', () => {
     const refreshStats = jest.fn()
     mockUseDashboardData.mockReturnValue({
       data: {
-        stats: [],
         activeAlerts: [],
         networkOverview: [],
         networkTopology: { nodes: [], links: [] },
@@ -93,9 +88,6 @@ describe('DashboardView', () => {
         },
         sections: {
           stats: { ok: true },
-          statsDevices: { ok: true },
-          statsAlerts: { ok: true },
-          statsBandwidth: { ok: true },
           activeAlerts: { ok: false, message: '实时告警加载失败' },
           networkOverview: { ok: false, message: '网络概览加载失败' },
         },
@@ -120,7 +112,6 @@ describe('DashboardView', () => {
   it('网络概览占左列，右列是快捷入口在上、实时告警在下，并把编辑权限传给网络概览', () => {
     mockUseDashboardData.mockReturnValue({
       data: {
-        stats: [],
         activeAlerts: [],
         activeAlertsTotal: 25,
         networkOverview: [],
@@ -129,9 +120,6 @@ describe('DashboardView', () => {
         permissions: { devices: true, alerts: true, monitoring: true },
         sections: {
           stats: { ok: true },
-          statsDevices: { ok: true },
-          statsAlerts: { ok: true },
-          statsBandwidth: { ok: true },
           activeAlerts: { ok: true },
           networkOverview: { ok: true },
         },

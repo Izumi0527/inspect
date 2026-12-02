@@ -1,16 +1,5 @@
 import { LucideIcon } from 'lucide-react'
 
-// 统计卡片接口
-export interface DashboardStat {
-  title: string
-  value: string
-  change: string
-  iconName: string
-  iconColor: string
-  color: string
-  unit?: string // 需要格式化的值的单位（例如，带宽使用 "bps"）
-}
-
 // 导航项接口
 export interface NavigationItem {
   name: string
@@ -127,10 +116,6 @@ export interface SavedTopologyLayout extends TopologyLayoutInput {
 
 export type DashboardSectionKey =
   | 'stats'
-  | 'statsDevices'
-  | 'statsAlerts'
-  | 'statsBandwidth'
-  | 'statsInspections'
   | 'activeAlerts'
   | 'networkOverview'
 
@@ -152,7 +137,6 @@ export interface DashboardPermissions {
 
 // Dashboard数据汇总接口
 export interface DashboardData {
-  stats: DashboardStat[]
   // 实时告警：仅当前活跃（open/acknowledged）的告警，按预览上限截断
   activeAlerts: RecentAlert[]
   // 活跃告警总数（不受截断影响）

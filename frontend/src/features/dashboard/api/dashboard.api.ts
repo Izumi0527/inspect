@@ -2,7 +2,6 @@
 import { api } from '@/lib/api-client'
 import {
   DashboardData,
-  DashboardStat,
   DashboardSectionKey,
   DashboardSectionStates,
   NetworkOverviewItem,
@@ -24,16 +23,6 @@ import type {
   NotificationSeverity,
   NotificationType,
 } from '@/types/notification'
-
-interface DashboardStatDto {
-  title: string
-  value: string | number
-  change?: string
-  iconName?: string
-  iconColor?: string
-  color?: string
-  unit?: string // 需要格式化的值的单位（例如，带宽使用 "bps"）
-}
 
 interface RecentAlertDto {
   id: string | number
@@ -99,7 +88,6 @@ interface TopologyLayoutDto {
 }
 
 interface DashboardOverviewDto {
-  stats?: DashboardStatDto[]
   active_alerts?: RecentAlertDto[]
   active_alerts_total?: number
   network_overview?: NetworkOverviewDto[]
@@ -136,20 +124,12 @@ export type DashboardNotificationsResult = {
 
 const DASHBOARD_SECTION_KEYS: DashboardSectionKey[] = [
   'stats',
-  'statsDevices',
-  'statsAlerts',
-  'statsBandwidth',
-  'statsInspections',
   'activeAlerts',
   'networkOverview',
 ]
 
 const DASHBOARD_SECTION_FALLBACK_MESSAGES: Record<DashboardSectionKey, string> = {
   stats: '统计卡片加载失败',
-  statsDevices: '设备统计加载失败',
-  statsAlerts: '告警统计加载失败',
-  statsBandwidth: '带宽统计加载失败',
-  statsInspections: '巡检统计加载失败',
   activeAlerts: '实时告警加载失败',
   networkOverview: '网络概览加载失败',
 }
@@ -218,10 +198,6 @@ const normalizeDashboardSectionStatus = (
 
 const createDefaultDashboardSections = (): DashboardSectionStates => ({
   stats: { ok: true },
-  statsDevices: { ok: true },
-  statsAlerts: { ok: true },
-  statsBandwidth: { ok: true },
-  statsInspections: { ok: true },
   activeAlerts: { ok: true },
   networkOverview: { ok: true },
 })
@@ -410,7 +386,6 @@ export async function fetchDashboardData(): Promise<DashboardData> {
 
   const activeAlerts = ensureArray<RecentAlertDto>(overview.active_alerts)?.map(toRecentAlert) ?? []
   return {
-    stats: ensureArray<DashboardStatDto>(overview.stats)?.map(toDashboardStat) ?? getEmptyStatsData(),
     activeAlerts,
     activeAlertsTotal: isFiniteNumber(overview.active_alerts_total) && overview.active_alerts_total >= activeAlerts.length
       ? overview.active_alerts_total
@@ -625,59 +600,6 @@ const appendLimit = (endpoint: string, limit: number) => {
   const params = new URLSearchParams({ limit: String(limit) })
   return `${endpoint}?${params.toString()}`
 }
-
-const toDashboardStat = (dto: DashboardStatDto): DashboardStat => ({
-  title: dto.title,
-  value: String(dto.value ?? '-'),
-  change: dto.change ?? '',
-  iconName: dto.iconName ?? 'Activity',
-  iconColor: dto.iconColor ?? 'text-gray-400',
-  color: dto.color ?? 'gray',
-  unit: dto.unit, // 传递单位字段供前端格式化
-})
-
-const getEmptyStatsData = (): DashboardStat[] => [
-  {
-    title: '在线设备',
-    value: '-',
-    change: '',
-    iconName: 'Monitor',
-    iconColor: 'text-gray-400',
-    color: 'gray',
-  },
-  {
-    title: '活跃告警',
-    value: '-',
-    change: '',
-    iconName: 'AlertTriangle',
-    iconColor: 'text-gray-400',
-    color: 'gray',
-  },
-  {
-    title: '上行流量',
-    value: '-',
-    change: '',
-    iconName: 'Upload',
-    iconColor: 'text-gray-400',
-    color: 'gray',
-  },
-  {
-    title: '下行流量',
-    value: '-',
-    change: '',
-    iconName: 'Download',
-    iconColor: 'text-gray-400',
-    color: 'gray',
-  },
-  {
-    title: '巡检成功率',
-    value: '-',
-    change: '',
-    iconName: 'ClipboardCheck',
-    iconColor: 'text-gray-400',
-    color: 'gray',
-  },
-]
 
 const getIconForNetworkType = (name: string): string => {
   if (name.includes('核心')) return 'Network'

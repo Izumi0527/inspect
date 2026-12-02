@@ -10,7 +10,6 @@ import {
 import { usePermission } from '@/lib/contexts/auth-context'
 import { Permission } from '@/lib/types/auth.types'
 import { AppLayout } from '@/components/layout'
-import { StatsGrid } from './StatsGrid'
 import { ActiveAlertsCard } from './ActiveAlertsCard'
 import { QuickActionsCard } from './QuickActionsCard'
 import { NetworkOverviewCard } from './NetworkOverviewCard'
@@ -46,10 +45,6 @@ export const DashboardView: React.FC = () => {
   const hasSectionFailures = failedSections.length > 0
 
   const sectionLabels: Record<string, string> = {
-    statsDevices: '设备统计',
-    statsAlerts: '告警统计',
-    statsBandwidth: '带宽统计',
-    statsInspections: '巡检统计',
     activeAlerts: '实时告警',
     networkOverview: '网络概览',
   }
@@ -169,12 +164,6 @@ export const DashboardView: React.FC = () => {
 
         {/* Main Content：桌面端按视口高度铺满，第二行随窗口高度伸缩；窄屏退化为纵向堆叠可滚动 */}
           <div className="flex min-h-full flex-col gap-4 lg:h-full">
-            {/* Stats Grid */}
-            <StatsGrid
-              stats={data?.stats || []}
-              loading={isInitialLoading}
-            />
-
             <div
               data-testid="dashboard-main-grid"
               className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_296px] xl:grid-cols-[minmax(0,1fr)_328px] 2xl:grid-cols-[minmax(0,1fr)_352px]"

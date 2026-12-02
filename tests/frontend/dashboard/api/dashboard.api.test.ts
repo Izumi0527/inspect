@@ -25,16 +25,6 @@ describe('dashboard.api', () => {
 
   it('应解析总览接口返回的分区权限元信息', async () => {
     mockGet.mockResolvedValueOnce({
-      stats: [
-        {
-          title: '在线设备',
-          value: '12',
-          change: '',
-          iconName: 'Monitor',
-          iconColor: 'text-green-500',
-          color: 'green',
-        },
-      ],
       active_alerts: [
         { id: 9, device: 'core-sw', message: 'CPU 过高', severity: 'critical', time: '2026-02-27T00:00:00.000Z' },
       ],
@@ -69,23 +59,21 @@ describe('dashboard.api', () => {
     expect(result.networkOverview[0]?.status).toBe('critical')
   })
 
-  it('应解析 statsInspections 分区失败状态', async () => {
+  it('应解析 activeAlerts 分区失败状态', async () => {
     mockGet.mockResolvedValueOnce({
-      stats: [],
       active_alerts: [],
       network_overview: [],
-      sections: { statsInspections: { ok: false, message: '巡检统计加载失败' } },
+      sections: { activeAlerts: { ok: false, message: '实时告警加载失败' } },
     })
 
     const result = await fetchDashboardData()
 
-    expect(result.sections.statsInspections.ok).toBe(false)
-    expect(result.sections.statsInspections.message).toBe('巡检统计加载失败')
+    expect(result.sections.activeAlerts.ok).toBe(false)
+    expect(result.sections.activeAlerts.message).toBe('实时告警加载失败')
   })
 
   it('应解析 active_alerts_total；缺失时退回为列表长度', async () => {
     mockGet.mockResolvedValueOnce({
-      stats: [],
       active_alerts: [{ id: 1, device: 'a', message: 'm', severity: 'info', time: '2026-09-20T00:00:00Z' }],
       active_alerts_total: 25,
       network_overview: [],
@@ -93,7 +81,6 @@ describe('dashboard.api', () => {
     expect((await fetchDashboardData()).activeAlertsTotal).toBe(25)
 
     mockGet.mockResolvedValueOnce({
-      stats: [],
       active_alerts: [{ id: 1, device: 'a', message: 'm', severity: 'info', time: '2026-09-20T00:00:00Z' }],
       network_overview: [],
     })
@@ -102,7 +89,6 @@ describe('dashboard.api', () => {
 
   it('应把 network_topology 映射为节点与链路，缺失时给空拓扑', async () => {
     mockGet.mockResolvedValueOnce({
-      stats: [],
       active_alerts: [],
       network_overview: [],
       network_topology: {
@@ -151,14 +137,13 @@ describe('dashboard.api', () => {
       { id: '1:G1|2:', source: 1, target: 2, sourcePort: 'G1', targetPort: '', bidirectional: false },
     ])
 
-    mockGet.mockResolvedValueOnce({ stats: [], active_alerts: [], network_overview: [] })
+    mockGet.mockResolvedValueOnce({ active_alerts: [], network_overview: [] })
     const fallback = await fetchDashboardData()
     expect(fallback.networkTopology).toEqual({ nodes: [], links: [] })
   })
 
   it('应把 network_topology.layout 映射为已保存布局，非法坐标条目丢弃，缺失时不带 layout', async () => {
     mockGet.mockResolvedValueOnce({
-      stats: [],
       active_alerts: [],
       network_overview: [],
       network_topology: {
@@ -186,7 +171,6 @@ describe('dashboard.api', () => {
     })
 
     mockGet.mockResolvedValueOnce({
-      stats: [],
       active_alerts: [],
       network_overview: [],
       network_topology: { nodes: [], links: [] },

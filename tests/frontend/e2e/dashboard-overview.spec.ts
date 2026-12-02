@@ -13,48 +13,6 @@ const reportsOnlyProfile = {
 }
 
 const dashboardOverviewPayload = {
-  stats: [
-    {
-      title: '在线设备',
-      value: '-',
-      change: '',
-      iconName: 'Monitor',
-      iconColor: 'text-green-500',
-      color: 'green',
-    },
-    {
-      title: '活跃告警',
-      value: '-',
-      change: '',
-      iconName: 'AlertTriangle',
-      iconColor: 'text-red-500',
-      color: 'red',
-    },
-    {
-      title: '上行流量',
-      value: '-',
-      change: '24小时峰值',
-      iconName: 'Upload',
-      iconColor: 'text-blue-500',
-      color: 'blue',
-    },
-    {
-      title: '下行流量',
-      value: '-',
-      change: '24小时峰值',
-      iconName: 'Download',
-      iconColor: 'text-cyan-500',
-      color: 'cyan',
-    },
-    {
-      title: '巡检成功率',
-      value: '-',
-      change: '',
-      iconName: 'ClipboardCheck',
-      iconColor: 'text-purple-500',
-      color: 'purple',
-    },
-  ],
   active_alerts: [],
   network_overview: [],
   last_updated: '2026-04-03T00:00:00.000Z',
@@ -66,29 +24,10 @@ const dashboardOverviewPayload = {
   },
   sections: {
     stats: { ok: true },
-    statsDevices: {
-      ok: true,
-      limitedByPermission: true,
-      requiredPermission: 'devices:read',
-    },
-    statsAlerts: {
+    activeAlerts: {
       ok: true,
       limitedByPermission: true,
       requiredPermission: 'alerts:read',
-    },
-    statsBandwidth: {
-      ok: true,
-      limitedByPermission: true,
-      requiredPermission: 'monitoring:read',
-    },
-    statsInspections: {
-      ok: true,
-      limitedByPermission: true,
-      requiredPermission: 'inspections:read',
-    },
-    activeAlerts: {
-      ok: false,
-      message: '实时告警加载失败',
     },
     networkOverview: {
       ok: false,
@@ -117,50 +56,6 @@ const fullAccessProfile = {
 }
 
 const fullAccessOverviewPayload = {
-  stats: [
-    {
-      title: '在线设备',
-      value: '18',
-      change: '共 19 台',
-      iconName: 'Monitor',
-      iconColor: 'text-green-500',
-      color: 'green',
-    },
-    {
-      title: '活跃告警',
-      value: '2',
-      change: '待处理',
-      iconName: 'AlertTriangle',
-      iconColor: 'text-red-500',
-      color: 'red',
-    },
-    {
-      title: '上行流量',
-      value: '86000000',
-      change: '24小时峰值',
-      iconName: 'Upload',
-      iconColor: 'text-blue-500',
-      color: 'blue',
-      unit: 'bps',
-    },
-    {
-      title: '下行流量',
-      value: '125000000',
-      change: '24小时峰值',
-      iconName: 'Download',
-      iconColor: 'text-cyan-500',
-      color: 'cyan',
-      unit: 'bps',
-    },
-    {
-      title: '巡检成功率',
-      value: '87.5%',
-      change: '近24小时',
-      iconName: 'ClipboardCheck',
-      iconColor: 'text-purple-500',
-      color: 'purple',
-    },
-  ],
   active_alerts: [
     {
       id: 101,
@@ -187,10 +82,6 @@ const fullAccessOverviewPayload = {
   },
   sections: {
     stats: { ok: true },
-    statsDevices: { ok: true },
-    statsAlerts: { ok: true },
-    statsBandwidth: { ok: true },
-    statsInspections: { ok: true },
     activeAlerts: { ok: true },
     networkOverview: { ok: true },
   },
@@ -236,7 +127,6 @@ test.describe('Dashboard 总览浏览器回归', () => {
     await expect(page.getByRole('heading', { name: '控制台总览' })).toBeVisible()
     await expect(page.getByText('数据访问受限')).toBeVisible()
     await expect(page.getByText('部分分区暂时不可用')).toBeVisible()
-    await expect(page.getByText('实时告警加载失败')).toBeVisible()
     await expect(page.getByText('网络概览加载失败')).toBeVisible()
 
     await expect(page.getByRole('button', { name: '生成报表' })).toBeVisible()
@@ -349,16 +239,18 @@ test.describe('Dashboard 总览浏览器回归', () => {
     await expect(page.getByText('数据访问受限')).toHaveCount(0)
     await expect(page.getByText('部分分区暂时不可用')).toHaveCount(0)
 
-    // 统计行应为 5 卡新结构：峰值流量拆分上/下行，巡检成功率替代系统负载/CPU
-    await expect(page.getByText('上行流量')).toBeVisible()
-    await expect(page.getByText('下行流量')).toBeVisible()
-    await expect(page.getByText('巡检成功率')).toBeVisible()
-    await expect(page.getByText('86.0 Mbps')).toBeVisible()
-    await expect(page.getByText('125.0 Mbps')).toBeVisible()
-    await expect(page.getByText('87.5%')).toBeVisible()
-    await expect(page.getByText('峰值流量')).toHaveCount(0)
-    await expect(page.getByText('系统负载')).toHaveCount(0)
-    await expect(page.getByText('CPU使用率')).toHaveCount(0)
+    // 总览页已移除顶部 5 张统计卡片，保留主体网络概览、快捷入口与实时告警
+    await expect(page.getByText('在线设备')).toHaveCount(0)
+    await expect(page.getByText('活跃告警')).toHaveCount(0)
+    await expect(page.getByText('上行流量')).toHaveCount(0)
+    await expect(page.getByText('下行流量')).toHaveCount(0)
+    await expect(page.getByText('巡检成功率')).toHaveCount(0)
+
+    await expect(page.getByTestId('dashboard-main-grid')).toBeVisible()
+    await expect(page.getByText('网络概览')).toBeVisible()
+    await expect(page.getByText('快捷入口')).toBeVisible()
+    await expect(page.getByText('实时告警')).toBeVisible()
+    await expect(page.getByText('核心交换机温度过高')).toBeVisible()
 
     await expect(page.getByRole('button', { name: '设备扫描' })).toBeVisible()
     await expect(page.getByRole('button', { name: '手动巡检' })).toBeVisible()

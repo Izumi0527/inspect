@@ -188,10 +188,6 @@ jest.mock('@/features/devices/components/DeviceProbeButton', () => ({
   DeviceProbeButton: () => <button type="button">探测</button>,
 }))
 
-jest.mock('@/features/devices/components/DeviceStatsBar', () => ({
-  DeviceStatsBar: () => <div>stats</div>,
-}))
-
 jest.mock('@/features/devices/components/BulkDeviceImport', () => ({
   BulkDeviceImport: () => null,
 }))

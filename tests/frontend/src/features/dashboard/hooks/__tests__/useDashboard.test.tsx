@@ -23,7 +23,7 @@ function DashboardHookProbe() {
     return <div>loading</div>
   }
 
-  return <div>{data.stats[0]?.value ?? 'done'}</div>
+  return <div>{data.activeAlerts[0]?.device ?? 'done'}</div>
 }
 
 describe('useDashboardData', () => {
@@ -47,25 +47,21 @@ describe('useDashboardData', () => {
     })
 
     resolveRequest?.({
-      stats: [
+      activeAlerts: [
         {
-          title: '在线设备',
-          value: '18',
-          change: '+2',
-          iconName: 'Monitor',
-          iconColor: 'text-green-500',
-          color: 'green',
+          id: 1,
+          device: 'core-sw-01',
+          message: 'CPU 过高',
+          severity: 'high',
+          time: '2026-04-27T08:10:00.000Z',
         },
       ],
-      activeAlerts: [],
+      activeAlertsTotal: 1,
       networkOverview: [],
       networkTopology: { nodes: [], links: [] },
       lastUpdated: new Date('2026-04-27T08:10:00.000Z'),
       sections: {
         stats: { ok: true },
-        statsDevices: { ok: true },
-        statsAlerts: { ok: true },
-        statsBandwidth: { ok: true },
         activeAlerts: { ok: true },
         networkOverview: { ok: true },
       },
@@ -73,9 +69,10 @@ describe('useDashboardData', () => {
         devices: true,
         alerts: true,
         monitoring: true,
+        inspections: true,
       },
     })
 
-    expect(await screen.findByText('18')).toBeInTheDocument()
+    expect(await screen.findByText('core-sw-01')).toBeInTheDocument()
   })
 })

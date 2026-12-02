@@ -49,7 +49,6 @@ import {
   isDeviceType,
 } from "@/utils/deviceTypes";
 import { DeviceProbeButton } from "./DeviceProbeButton";
-import { DeviceStatsBar } from "./DeviceStatsBar";
 import { BulkDeviceImport } from "./BulkDeviceImport";
 import { BulkDeviceUpdate } from "./BulkDeviceUpdate";
 import { AddDeviceModal } from "./modals/AddDeviceModal";
@@ -206,12 +205,8 @@ export const DeviceManagementView: React.FC = () => {
     Record<number, Device>
   >({});
 
-  // 统计数据（从独立API获取，不受分页影响）
+  // 告警角标统计（从独立API获取，不受分页影响）
   const [summary, setSummary] = React.useState({
-    total: 0,
-    online: 0,
-    offline: 0,
-    alerting: 0,
     totalAlerts: 0,
   });
 
@@ -478,10 +473,6 @@ export const DeviceManagementView: React.FC = () => {
     try {
       const stats = await fetchDeviceStats();
       setSummary({
-        total: Number(stats.total_devices ?? 0),
-        online: Number(stats.online_devices ?? 0),
-        offline: Number(stats.offline_devices ?? 0),
-        alerting: Number(stats.alerting_devices ?? stats.warning_devices ?? 0),
         totalAlerts: Number(stats.total_alerts ?? 0),
       });
     } catch {
@@ -1078,9 +1069,6 @@ export const DeviceManagementView: React.FC = () => {
   return (
     <AppLayout title="设备管理" alertCount={summary.totalAlerts}>
       <div className="flex flex-col gap-4 h-full min-h-0">
-        {/* 统计卡片 */}
-        <DeviceStatsBar summary={summary} />
-
         {/* 筛选和搜索 */}
         <Card className="flex-1 flex flex-col overflow-hidden min-h-0">
           <CardHeader className="pb-0">

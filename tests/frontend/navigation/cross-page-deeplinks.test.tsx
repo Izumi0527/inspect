@@ -186,7 +186,6 @@ jest.mock('@/features/devices/components/DeviceGroupModal', () => ({
 jest.mock('@/features/dashboard/hooks/useDashboard', () => ({
   useDashboardData: () => ({
     data: {
-      stats: [],
       activeAlerts: [],
       networkOverview: [],
       networkTopology: {
@@ -239,9 +238,6 @@ jest.mock('@/features/dashboard/hooks/useDashboard', () => ({
   useAlertAnalysis: () => ({ high: 0 }),
 }))
 
-jest.mock('@/features/dashboard/components/StatsGrid', () => ({
-  StatsGrid: () => <div />,
-}))
 jest.mock('@/features/dashboard/components/ActiveAlertsCard', () => ({
   ActiveAlertsCard: () => <div />,
 }))
