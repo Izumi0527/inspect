@@ -42,6 +42,30 @@ func TestManualCollectContext_DetachesParentCancel(t *testing.T) {
 	}
 }
 
+func TestManualPersistContext_SurvivesExpiredCollectContext(t *testing.T) {
+	const persistTimeout = 15 * time.Second
+
+	expiredCollectCtx, cancelCollect := context.WithDeadline(context.Background(), time.Now().Add(-2*time.Second))
+	defer cancelCollect()
+	if err := expiredCollectCtx.Err(); err != context.DeadlineExceeded {
+		t.Fatalf("expiredCollectCtx.Err() = %v, want context.DeadlineExceeded", err)
+	}
+
+	writeCtx, writeCancel := newManualCollectContext(expiredCollectCtx, persistTimeout)
+	defer writeCancel()
+	if err := writeCtx.Err(); err != nil {
+		t.Fatalf("writeCtx.Err() = %v, want nil even when collectCtx is already expired", err)
+	}
+	deadline, ok := writeCtx.Deadline()
+	if !ok {
+		t.Fatal("writeCtx should have fresh persist deadline")
+	}
+	remaining := time.Until(deadline)
+	if remaining < 10*time.Second || remaining > 16*time.Second {
+		t.Fatalf("writeCtx remaining deadline = %v, want ~15s", remaining)
+	}
+}
+
 func TestDeviceCollectCooldown_TryStartInFlightAndIdempotentFinish(t *testing.T) {
 	cd := handlers.NewDeviceCollectCooldown(10 * time.Second)
 	t0 := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)

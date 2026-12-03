@@ -163,7 +163,8 @@ func (s *Service) ListAlerts(ctx context.Context, filter ListAlertsFilter) ([]Al
 		query = query.Where("COALESCE(a.first_occurred, a.created_at) <= ?", *filter.EndDate)
 	}
 	if strings.TrimSpace(filter.Search) != "" {
-		pattern := "%" + strings.TrimSpace(filter.Search) + "%"
+		// 转义 LIKE 通配符，避免用户输入的 % / _ / \ 被解释为通配符导致匹配异常
+		pattern := "%" + common.EscapeLikePattern(strings.TrimSpace(filter.Search)) + "%"
 		query = query.Where(
 			"(a.title ILIKE ? OR a.message ILIKE ? OR d.name ILIKE ? OR CAST(d.ip_address AS TEXT) ILIKE ?)",
 			pattern, pattern, pattern, pattern,

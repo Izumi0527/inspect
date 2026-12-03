@@ -26,47 +26,35 @@ import { DeviceFormData } from './DeviceForm'
 import { PasswordInput } from './PasswordInput'
 
 // SNMP版本选项
-const SNMP_VERSION_OPTIONS = [
-  { value: 'v2c' as SNMPVersion, label: 'SNMPv2c', description: '简单社区字符串认证' },
-  { value: 'v3' as SNMPVersion, label: 'SNMPv3', description: '支持认证和加密' }
+const SNMP_VERSION_OPTIONS: Array<{ value: SNMPVersion; label: string }> = [
+  { value: 'v2c', label: 'SNMPv2c' },
+  { value: 'v3', label: 'SNMPv3' }
 ]
 
 // SNMPv3安全级别选项
-const SNMPV3_SECURITY_LEVELS = [
-  {
-    value: 'noAuthNoPriv' as SNMPv3SecurityLevel,
-    label: '无认证无加密',
-    description: '仅用户名验证，不安全'
-  },
-  {
-    value: 'authNoPriv' as SNMPv3SecurityLevel,
-    label: '仅认证',
-    description: '用户名+密码认证，数据未加密'
-  },
-  {
-    value: 'authPriv' as SNMPv3SecurityLevel,
-    label: '认证+加密',
-    description: '最高安全级别，推荐使用'
-  }
+const SNMPV3_SECURITY_LEVELS: Array<{ value: SNMPv3SecurityLevel; label: string }> = [
+  { value: 'noAuthNoPriv', label: '无认证无加密' },
+  { value: 'authNoPriv', label: '仅认证' },
+  { value: 'authPriv', label: '认证+加密' }
 ]
 
 // 认证协议选项
-const AUTH_PROTOCOLS = [
-  { value: 'MD5' as SNMPv3AuthProtocol, label: 'MD5', description: '兼容性好，安全性一般' },
-  { value: 'SHA' as SNMPv3AuthProtocol, label: 'SHA', description: '推荐，安全性较好' },
-  { value: 'SHA224' as SNMPv3AuthProtocol, label: 'SHA224', description: '高安全性' },
-  { value: 'SHA256' as SNMPv3AuthProtocol, label: 'SHA256', description: '高安全性' },
-  { value: 'SHA384' as SNMPv3AuthProtocol, label: 'SHA384', description: '最高安全性' },
-  { value: 'SHA512' as SNMPv3AuthProtocol, label: 'SHA512', description: '最高安全性' }
+const AUTH_PROTOCOLS: Array<{ value: SNMPv3AuthProtocol; label: string }> = [
+  { value: 'MD5', label: 'MD5' },
+  { value: 'SHA', label: 'SHA' },
+  { value: 'SHA224', label: 'SHA224' },
+  { value: 'SHA256', label: 'SHA256' },
+  { value: 'SHA384', label: 'SHA384' },
+  { value: 'SHA512', label: 'SHA512' }
 ]
 
 // 加密协议选项
-const PRIV_PROTOCOLS = [
-  { value: 'DES' as SNMPv3PrivProtocol, label: 'DES', description: '基础加密，兼容性好' },
-  { value: '3DES' as SNMPv3PrivProtocol, label: '3DES', description: '增强DES，安全性较好' },
-  { value: 'AES128' as SNMPv3PrivProtocol, label: 'AES128', description: '推荐，性能和安全性平衡' },
-  { value: 'AES192' as SNMPv3PrivProtocol, label: 'AES192', description: '高安全性' },
-  { value: 'AES256' as SNMPv3PrivProtocol, label: 'AES256', description: '最高安全性' }
+const PRIV_PROTOCOLS: Array<{ value: SNMPv3PrivProtocol; label: string }> = [
+  { value: 'DES', label: 'DES' },
+  { value: '3DES', label: '3DES' },
+  { value: 'AES128', label: 'AES128' },
+  { value: 'AES192', label: 'AES192' },
+  { value: 'AES256', label: 'AES256' }
 ]
 
 export interface SNMPConfigFormData {
@@ -116,10 +104,7 @@ export const SNMPConfigForm: React.FC<SNMPConfigFormProps> = ({
                   >
                     {SNMP_VERSION_OPTIONS.map(option => (
                       <SelectItem key={option.value} value={option.value}>
-                        <div className="flex flex-col">
-                          <span className="font-medium">{option.label}</span>
-                          <span className="text-xs text-muted-foreground">{option.description}</span>
-                        </div>
+                        {option.label}
                       </SelectItem>
                     ))}
                   </SimpleSelect>
@@ -246,10 +231,7 @@ export const SNMPConfigForm: React.FC<SNMPConfigFormProps> = ({
                     >
                       {SNMPV3_SECURITY_LEVELS.map(level => (
                         <SelectItem key={level.value} value={level.value}>
-                          <div className="flex flex-col">
-                            <span className="font-medium">{level.label}</span>
-                            <span className="text-xs text-muted-foreground">{level.description}</span>
-                          </div>
+                          {level.label}
                         </SelectItem>
                       ))}
                     </SimpleSelect>
@@ -285,10 +267,7 @@ export const SNMPConfigForm: React.FC<SNMPConfigFormProps> = ({
                           >
                             {AUTH_PROTOCOLS.map(protocol => (
                               <SelectItem key={protocol.value} value={protocol.value}>
-                                <div className="flex flex-col">
-                                  <span className="font-medium">{protocol.label}</span>
-                                  <span className="text-xs text-muted-foreground">{protocol.description}</span>
-                                </div>
+                                {protocol.label}
                               </SelectItem>
                             ))}
                           </SimpleSelect>
@@ -342,10 +321,7 @@ export const SNMPConfigForm: React.FC<SNMPConfigFormProps> = ({
                           >
                             {PRIV_PROTOCOLS.map(protocol => (
                               <SelectItem key={protocol.value} value={protocol.value}>
-                                <div className="flex flex-col">
-                                  <span className="font-medium">{protocol.label}</span>
-                                  <span className="text-xs text-muted-foreground">{protocol.description}</span>
-                                </div>
+                                {protocol.label}
                               </SelectItem>
                             ))}
                           </SimpleSelect>

@@ -67,6 +67,8 @@ func localizeVendor(value string) string {
 		return "中兴"
 	case "h3c":
 		return "H3C"
+	case "qianxin", "legendsec", "secgate", "nsg":
+		return "奇安信"
 	case "juniper":
 		return "Juniper"
 	default:

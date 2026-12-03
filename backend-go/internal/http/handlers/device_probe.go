@@ -405,7 +405,9 @@ func (h DevicesHandler) collectAndPersistMetrics(c echo.Context, device devices.
 	}
 
 	writeReq := monitoring.BuildSNMPDeviceMetricsRequest(device.ID, metrics)
-	if _, err := h.Metrics.WriteDeviceMetrics(collectCtx, writeReq); err != nil && !errors.Is(err, monitoring.ErrNoMetrics) {
+	writeCtx, writeCancel := newManualCollectContext(collectCtx, manualDevicePersistTimeout)
+	defer writeCancel()
+	if _, err := h.Metrics.WriteDeviceMetrics(writeCtx, writeReq); err != nil && !errors.Is(err, monitoring.ErrNoMetrics) {
 		c.Logger().Warnf("探测时回写设备指标失败 device_id=%d: %v", device.ID, err)
 	}
 }
@@ -439,6 +441,7 @@ func conditionalLastSeen(result devices.ProbeResult) *time.Time {
 const (
 	DefaultDeviceCollectCooldown = 10 * time.Second
 	manualDeviceCollectTimeout   = 55 * time.Second
+	manualDevicePersistTimeout   = 15 * time.Second
 )
 
 func newManualCollectContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
@@ -621,7 +624,9 @@ func (h DevicesHandler) CollectDeviceMetrics(c echo.Context) error {
 
 	writeReq := monitoring.BuildSNMPDeviceMetricsRequest(deviceID, metrics)
 
-	result, err := h.Metrics.WriteDeviceMetrics(collectCtx, writeReq)
+	writeCtx, writeCancel := newManualCollectContext(collectCtx, manualDevicePersistTimeout)
+	defer writeCancel()
+	result, err := h.Metrics.WriteDeviceMetrics(writeCtx, writeReq)
 	if err != nil && !errors.Is(err, monitoring.ErrNoMetrics) {
 		c.Logger().Errorf("failed to write metrics for device %d: %v", deviceID, err)
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to write metrics")
@@ -726,7 +731,9 @@ func (h DevicesHandler) BatchCollectMetrics(c echo.Context) error {
 
 			writeReq := monitoring.BuildSNMPDeviceMetricsRequest(device.ID, metrics)
 
-			writeResult, writeErr := h.Metrics.WriteDeviceMetrics(c.Request().Context(), writeReq)
+			writeCtx, writeCancel := newManualCollectContext(c.Request().Context(), manualDevicePersistTimeout)
+			defer writeCancel()
+			writeResult, writeErr := h.Metrics.WriteDeviceMetrics(writeCtx, writeReq)
 			if writeErr != nil && !errors.Is(writeErr, monitoring.ErrNoMetrics) {
 				result.Success = false
 				result.Error = writeErr.Error()

@@ -84,7 +84,8 @@ func (w *MetricsWriter) WriteDeviceMetrics(ctx context.Context, req DeviceMetric
 	interfaceMetrics := buildInterfaceMetricRecords(req.DeviceID, req.Interfaces, tags, collectedAt)
 	interfaceSpeedUpdates := extractInterfaceSpeedUpdates(req.DeviceID, req.Interfaces, collectedAt)
 
-	if len(deviceMetrics) == 0 && len(interfaceMetrics) == 0 && len(interfaceSpeedUpdates) == 0 {
+	hasIdentity := hasDeviceIdentity(req.Identity)
+	if len(deviceMetrics) == 0 && len(interfaceMetrics) == 0 && len(interfaceSpeedUpdates) == 0 && !hasIdentity {
 		return WriteResult{}, ErrNoMetrics
 	}
 
@@ -510,6 +511,19 @@ func sanitizeIdentityField(value string, maxLen int) string {
 		}
 	}
 	return cleaned
+}
+
+// hasDeviceIdentity 判断本次请求是否至少携带了一项有效的设备静态档案字段。
+// 仅含空字符串或空白字符的字段不视为有效身份，避免无指标空请求误触发设备表查询。
+func hasDeviceIdentity(identity *DeviceIdentity) bool {
+	if identity == nil {
+		return false
+	}
+	return strings.TrimSpace(identity.Model) != "" ||
+		strings.TrimSpace(identity.FirmwareVersion) != "" ||
+		strings.TrimSpace(identity.PatchVersion) != "" ||
+		strings.TrimSpace(identity.SerialNumber) != "" ||
+		strings.TrimSpace(identity.DetectedDeviceType) != ""
 }
 
 // writeDeviceIdentityIfChanged 把采集到的型号/软件版本/序列号/LLDP 身份与状态回填设备档案。

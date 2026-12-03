@@ -31,6 +31,8 @@ let mockAlertFilters = {
 const mockUpdateFilter = jest.fn()
 const mockResetFilters = jest.fn()
 const mockUseAlertStats = jest.fn<void, [string | undefined]>()
+const mockUseAlerts = jest.fn<void, [Record<string, unknown>?]>()
+let mockAlertsTotal: number | undefined = undefined
 let mockAlertsList = [
   {
     id: '1',
@@ -61,23 +63,26 @@ jest.mock('@/lib/contexts/auth-context', () => ({
 }))
 
 jest.mock('@/features/alerts/hooks/useAlerts', () => ({
-  useAlerts: () => ({
-    alerts: mockAlertsList,
-    loading: mockAlertsLoading,
-    error: mockAlertsError,
-    pagination: {
-      page: 1,
-      pageSize: 10,
-      total: mockAlertsList.length,
-      hasNext: false,
-      hasPrev: false,
-    },
-    handleAcknowledgeAlert: mockHandleAcknowledgeAlert,
-    handleResolveAlert: jest.fn(),
-    handleDeleteAlert: jest.fn(),
-    performBulkAction: mockPerformBulkAction,
-    loadAlerts: mockLoadAlerts,
-  }),
+  useAlerts: (queryParams?: Record<string, unknown>) => {
+    mockUseAlerts(queryParams)
+    return {
+      alerts: mockAlertsList,
+      loading: mockAlertsLoading,
+      error: mockAlertsError,
+      pagination: {
+        page: 1,
+        pageSize: 10,
+        total: mockAlertsTotal ?? mockAlertsList.length,
+        hasNext: false,
+        hasPrev: false,
+      },
+      handleAcknowledgeAlert: mockHandleAcknowledgeAlert,
+      handleResolveAlert: jest.fn(),
+      handleDeleteAlert: jest.fn(),
+      performBulkAction: mockPerformBulkAction,
+      loadAlerts: mockLoadAlerts,
+    }
+  },
   useAlertStats: (excludeSearch?: string) => {
     mockUseAlertStats(excludeSearch)
     return {
@@ -141,7 +146,22 @@ jest.mock('@/features/alerts/components/AlertStatsGrid', () => ({
 }))
 
 jest.mock('@/features/alerts/components/AlertFiltersBar', () => ({
-  AlertFiltersBar: () => <div data-testid="alert-filters-bar">filters</div>,
+  AlertFiltersBar: ({
+    filters,
+    onFilterChange,
+  }: {
+    filters: { searchQuery: string }
+    onFilterChange: (key: 'searchQuery' | 'severityFilter' | 'statusFilter', value: string) => void
+  }) => (
+    <div data-testid="alert-filters-bar">
+      filters
+      <input
+        aria-label="模拟告警搜索"
+        value={filters.searchQuery}
+        onChange={(e) => onFilterChange('searchQuery', e.target.value)}
+      />
+    </div>
+  ),
 }))
 
 jest.mock('@/features/alerts/components/AlertList', () => ({
@@ -253,6 +273,7 @@ describe('AlertsView', () => {
     mockCanReadAlerts = true
     mockAlertsLoading = false
     mockAlertsError = null
+    mockAlertsTotal = undefined
     mockPerformBulkAction.mockClear()
     mockAlertsList = [
       {
@@ -531,6 +552,72 @@ describe('AlertsView', () => {
 
     expect(screen.getByText('暂无活跃告警')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '查看全部告警' }))
+    expect(mockUpdateFilter).toHaveBeenCalledWith('statusFilter', 'all')
+  })
+
+  it('翻页到第 2 页后输入设备名搜索，应将 page 重置为 1', async () => {
+    mockAlertsTotal = 50
+
+    render(<AlertsView />)
+
+    fireEvent.click(screen.getByRole('button', { name: '2' }))
+
+    await waitFor(() => {
+      expect(mockUseAlerts).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 2 })
+      )
+    })
+
+    fireEvent.change(screen.getByLabelText('模拟告警搜索'), {
+      target: { value: 'core-sw-01' },
+    })
+
+    expect(mockUpdateFilter).toHaveBeenCalledWith('searchQuery', 'core-sw-01')
+    await waitFor(() => {
+      expect(mockUseAlerts).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1 })
+      )
+    })
+  })
+
+  it('当前页码超出总页数时应自动收敛到总页数', async () => {
+    mockAlertsTotal = 50
+    const { rerender } = render(<AlertsView />)
+
+    fireEvent.click(screen.getByRole('button', { name: '3' }))
+
+    await waitFor(() => {
+      expect(mockUseAlerts).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 3 })
+      )
+    })
+
+    mockAlertsTotal = 10
+    rerender(<AlertsView />)
+
+    await waitFor(() => {
+      expect(mockUseAlerts).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1 })
+      )
+    })
+  })
+
+  it('默认活跃视图下搜索设备名无结果时，应提示切换「全部」状态并支持一键切换', () => {
+    mockAlertFilters = {
+      searchQuery: 'core-sw-01',
+      severityFilter: 'all',
+      statusFilter: 'active',
+    }
+    mockAlertsList = []
+
+    render(<AlertsView />)
+
+    expect(screen.getByText('没有匹配的告警')).toBeInTheDocument()
+    expect(
+      screen.getByText('当前仅筛选“活跃”告警，若需查找该设备的历史告警请切换状态为“全部”。')
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '查看全部状态告警' }))
     expect(mockUpdateFilter).toHaveBeenCalledWith('statusFilter', 'all')
   })
 

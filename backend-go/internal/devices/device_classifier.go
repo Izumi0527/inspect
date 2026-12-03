@@ -33,6 +33,7 @@ const (
 var firewallTokenPrefixes = []string{
 	"usg", "eudemon", "secpath", "asa", "firepower", "fpr",
 	"fortigate", "pa-", "srx", "ngfw", "firewall",
+	"nsg", "secgate", "legendsec", "qianxin",
 }
 
 // 产品线关键字只匹配「型号首 token」（型号优先，缺失时取 sysDescr 首个空白分隔词）。

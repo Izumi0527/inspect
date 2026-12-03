@@ -10,7 +10,7 @@ import {
 } from '../hooks/useAlerts'
 import { useBatchSelection } from '@/hooks/useBatchSelection'
 import { AlertStatsGrid } from './AlertStatsGrid'
-import { Alert, AlertQueryParams, DEFAULT_ALERT_FILTERS } from '../types'
+import { Alert, AlertFilters, AlertQueryParams, DEFAULT_ALERT_FILTERS } from '../types'
 import { AlertFiltersBar } from './AlertFiltersBar'
 import { AlertList } from './AlertList'
 import { Pagination } from '@/components/atoms/pagination'
@@ -116,6 +116,8 @@ const AlertsViewContent: React.FC = () => {
   }, [timeRangeFilter, filters.searchQuery, filters.severityFilter, filters.statusFilter, deviceIdFilter])
 
   const isDefaultActiveView = filters.statusFilter === DEFAULT_ALERT_FILTERS.statusFilter
+  const isActiveSearchEmpty =
+    String(filters.searchQuery ?? '').trim() !== '' && filters.statusFilter === 'active'
 
   const queryParams = useMemo(() => {
     const params: AlertQueryParams = {
@@ -464,6 +466,29 @@ const AlertsViewContent: React.FC = () => {
     }
   }, [canDeleteAlerts, batchSelection, performBulkAction, queryParams, currentPage, alerts.length, refreshAll])
 
+  // 分页越界自愈（例如筛选或批量删除导致总页数减少）
+  const totalPages = useMemo(() => {
+    const size = pagination.pageSize || pageSize
+    if (size <= 0) return 0
+    return Math.ceil(pagination.total / size)
+  }, [pagination.pageSize, pagination.total, pageSize])
+
+  useEffect(() => {
+    if (totalPages > 0 && currentPage > totalPages) {
+      setCurrentPage(totalPages)
+      batchSelection.clearSelection()
+    }
+  }, [batchSelection, currentPage, totalPages])
+
+  // 筛选条件变更时重置页码
+  const handleFilterChange = useCallback(
+    (key: keyof AlertFilters, value: string) => {
+      updateFilter(key, value)
+      setCurrentPage(1)
+    },
+    [updateFilter],
+  )
+
   const handlePageChange = (page: number) => setCurrentPage(page)
   const handlePageSizeChange = (newPageSize: number) => {
     setPageSize(newPageSize)
@@ -587,7 +612,7 @@ const AlertsViewContent: React.FC = () => {
               filters={(
                 <AlertFiltersBar
                   filters={filters}
-                  onFilterChange={updateFilter}
+                  onFilterChange={handleFilterChange}
                 />
               )}
               secondaryActions={[
@@ -718,24 +743,35 @@ const AlertsViewContent: React.FC = () => {
                     {hasActiveFilters ? '没有匹配的告警' : isDefaultActiveView ? '暂无活跃告警' : '暂无告警'}
                   </h3>
                   <p className="text-sm text-muted-foreground mb-6">
-                    {hasActiveFilters
-                      ? '当前筛选条件下没有匹配的告警记录，可尝试清空筛选或调整条件。'
-                      : isDefaultActiveView
-                        ? '当前没有待处理的告警；已确认或已解决的记录可切换到「全部」查看。'
-                        : '当前系统暂无告警记录。'}
+                    {isActiveSearchEmpty
+                      ? '当前仅筛选“活跃”告警，若需查找该设备的历史告警请切换状态为“全部”。'
+                      : hasActiveFilters
+                        ? '当前筛选条件下没有匹配的告警记录，可尝试清空筛选或调整条件。'
+                        : isDefaultActiveView
+                          ? '当前没有待处理的告警；已确认或已解决的记录可切换到「全部」查看。'
+                          : '当前系统暂无告警记录。'}
                   </p>
                   <div className="flex items-center justify-center gap-2">
                     <Button variant="outline" size="sm" onClick={handleManualRefresh}>
                       <RefreshCw className="h-4 w-4 mr-2" />
                       刷新
                     </Button>
+                    {isActiveSearchEmpty && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleFilterChange('statusFilter', 'all')}
+                      >
+                        查看全部状态告警
+                      </Button>
+                    )}
                     {hasActiveFilters && (
                       <Button variant="ghost" size="sm" onClick={handleClearFiltersAndView}>
                         清空筛选
                       </Button>
                     )}
                     {!hasActiveFilters && isDefaultActiveView && (
-                      <Button variant="ghost" size="sm" onClick={() => updateFilter('statusFilter', 'all')}>
+                      <Button variant="ghost" size="sm" onClick={() => handleFilterChange('statusFilter', 'all')}>
                         查看全部告警
                       </Button>
                     )}

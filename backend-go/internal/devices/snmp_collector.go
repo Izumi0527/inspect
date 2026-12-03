@@ -200,6 +200,18 @@ type snmpClient interface {
 	BulkWalkAll(oid string) ([]gosnmp.SnmpPDU, error)
 }
 
+type contextAwareSNMPClient interface {
+	ContextErr() error
+}
+
+func clientContextErr(client snmpClient) error {
+	aware, ok := client.(contextAwareSNMPClient)
+	if !ok || aware == nil {
+		return nil
+	}
+	return aware.ContextErr()
+}
+
 // SNMPCollector 通过 SNMP 采集详细指标
 type SNMPCollector struct {
 	logger   *zap.Logger
@@ -343,63 +355,25 @@ func (c *SNMPCollector) collectMetricsWithClient(
 		CollectedAt: time.Now().UTC(),
 	}
 
-	// 采集系统运行时间
+	// 1. 采集系统运行时间
 	c.collectUptime(client, metrics, registry)
 	if c.logger != nil && metrics.Uptime != nil {
 		c.logger.Debug("collected uptime", zap.Int64("uptime", *metrics.Uptime))
 	}
 
-	// 采集 CPU 使用率
+	// 2. 采集 CPU 与内存使用率
 	c.collectCPUWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
 	if c.logger != nil && metrics.CPUUsage != nil {
 		c.logger.Debug("collected CPU", zap.Float64("cpu", *metrics.CPUUsage))
 	}
 
-	// 采集内存使用率
 	c.collectMemoryWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
 	if c.logger != nil && metrics.MemoryUsage != nil {
 		c.logger.Debug("collected memory", zap.Float64("memory", *metrics.MemoryUsage))
 	}
 
-	// 采集主机磁盘分区（HOST-RESOURCES-MIB，仅服务器有数据；网络设备一次 walk 即返回空）
-	c.collectHostStorage(client, metrics, registry)
-	if c.logger != nil && len(metrics.Disks) > 0 {
-		c.logger.Debug("collected disks", zap.Int("count", len(metrics.Disks)))
-	}
-
-	// 采集温度
-	c.collectTemperatureWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
-	if c.logger != nil && metrics.Temperature != nil {
-		c.logger.Debug("collected temperature", zap.Float64("temp", *metrics.Temperature))
-	}
-
-	// 采集 BGP 邻居摘要
-	c.collectBGPWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
-	if c.logger != nil && len(metrics.BGPPeers) > 0 {
-		c.logger.Debug("collected bgp peers", zap.Int("count", len(metrics.BGPPeers)))
-	}
-
+	// 3. 采集设备型号、软件版本、序列号与设备类型（依赖 cachedSysDescr/sysObjectID，优先于接口表与可选私有 MIB）
 	entityCatalog := newEntityCatalog(client, registry)
-
-	// 采集光模块诊断摘要
-	c.collectOpticalWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
-	if c.logger != nil && len(metrics.OpticalTransceivers) > 0 {
-		c.logger.Debug("collected optical transceivers", zap.Int("count", len(metrics.OpticalTransceivers)))
-	}
-
-	// 采集风扇、电源、单板状态：硬件基础健康，比 CPU/内存更早暴露物理隐患
-	c.collectComponentsWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, entityCatalog, diag)
-	if c.logger != nil && len(metrics.Components) > 0 {
-		c.logger.Debug("collected components", zap.Int("count", len(metrics.Components)))
-	}
-
-	// 采集 PoE 供电概况（仅 PoE 交换机有数据）
-	c.collectPoEWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
-	if c.logger != nil && (len(metrics.PoE.Ports) > 0 || metrics.PoE.RemainingPower != nil) {
-		c.logger.Debug("collected poe", zap.Int("ports", len(metrics.PoE.Ports)))
-	}
-
-	// 采集设备型号、软件版本与序列号（低频变化的静态属性，用于回填设备档案）
 	c.collectDeviceIdentityWithDeviceContext(client, metrics, registry, vendor, sysDescr, true, sysObjectID, true, entityCatalog)
 	if c.logger != nil && (metrics.Model != nil || metrics.FirmwareVersion != nil || metrics.SerialNumber != nil) {
 		c.logger.Debug("collected device identity",
@@ -408,39 +382,123 @@ func (c *SNMPCollector) collectMetricsWithClient(
 			zap.Stringp("serial_number", metrics.SerialNumber))
 	}
 
-	// 推断设备类型（交换机/路由器/防火墙/AP），放在 identity 之后以复用已解析的型号
 	c.collectDeviceClassificationWithSysDescr(client, metrics, registry, sysDescr, true)
 	if c.logger != nil && metrics.DetectedType != nil {
 		c.logger.Debug("collected device classification", zap.Stringp("detected_type", metrics.DetectedType))
 	}
 
-	// 采集 LLDP 邻居（拓扑连线数据源）与设备自身 LLDP 身份
-	c.collectNeighborsWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
-	if c.logger != nil {
-		c.logger.Debug("collected lldp",
-			zap.String("status", string(metrics.LLDPStatus)),
-			zap.Bool("available", metrics.LLDPAvailable),
-			zap.Int("count", len(metrics.Neighbors)))
-	}
-
-	// 采集生成树 STP 拓扑指标（BRIDGE-MIB dot1dStp）
-	c.collectSTP(client, metrics, registry)
-	c.collectSwitchExtendedMetrics(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
-	if c.logger != nil && (metrics.STP.ProtocolSpec != nil || metrics.STP.TimeSinceTopologyChange != nil || metrics.STP.TopChanges != nil) {
-		c.logger.Debug("collected stp",
-			zap.Int64p("protocol_spec", metrics.STP.ProtocolSpec),
-			zap.Int64p("time_since_topology_change", metrics.STP.TimeSinceTopologyChange),
-			zap.Int64p("top_changes", metrics.STP.TopChanges))
-	}
-
-	// 采集接口指标
+	// 4. 采集标准接口指标（核心属性 + 流量计数器优先，次要统计列遇超时止损）
 	c.collectInterfaces(client, ipAddress, metrics, registry)
-	if len(metrics.OpticalTransceivers) > 0 {
-		ifaceNames := buildInterfaceNameIndex(metrics.Interfaces)
-		metrics.OpticalTransceivers = enrichOpticalTransceivers(metrics.OpticalTransceivers, effectiveVendor, entityCatalog, ifaceNames)
-	}
 	if c.logger != nil {
 		c.logger.Debug("collected interfaces", zap.Int("count", len(metrics.Interfaces)))
+	}
+
+	// 5. 可选扩展阶段：任一阶段前检测到上下文已超时/取消，立即止损返回已采到的核心指标
+	optionalStages := []struct {
+		name string
+		run  func()
+	}{
+		{
+			name: "host_storage",
+			run: func() {
+				c.collectHostStorage(client, metrics, registry)
+				if c.logger != nil && len(metrics.Disks) > 0 {
+					c.logger.Debug("collected disks", zap.Int("count", len(metrics.Disks)))
+				}
+			},
+		},
+		{
+			name: "temperature",
+			run: func() {
+				c.collectTemperatureWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
+				if c.logger != nil && metrics.Temperature != nil {
+					c.logger.Debug("collected temperature", zap.Float64("temp", *metrics.Temperature))
+				}
+			},
+		},
+		{
+			name: "components",
+			run: func() {
+				c.collectComponentsWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, entityCatalog, diag)
+				if c.logger != nil && len(metrics.Components) > 0 {
+					c.logger.Debug("collected components", zap.Int("count", len(metrics.Components)))
+				}
+			},
+		},
+		{
+			name: "optical",
+			run: func() {
+				c.collectOpticalWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
+				if len(metrics.OpticalTransceivers) > 0 {
+					ifaceNames := buildInterfaceNameIndex(metrics.Interfaces)
+					metrics.OpticalTransceivers = enrichOpticalTransceivers(metrics.OpticalTransceivers, effectiveVendor, entityCatalog, ifaceNames)
+					if c.logger != nil {
+						c.logger.Debug("collected optical transceivers", zap.Int("count", len(metrics.OpticalTransceivers)))
+					}
+				}
+			},
+		},
+		{
+			name: "bgp",
+			run: func() {
+				c.collectBGPWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
+				if c.logger != nil && len(metrics.BGPPeers) > 0 {
+					c.logger.Debug("collected bgp peers", zap.Int("count", len(metrics.BGPPeers)))
+				}
+			},
+		},
+		{
+			name: "poe",
+			run: func() {
+				c.collectPoEWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
+				if c.logger != nil && (len(metrics.PoE.Ports) > 0 || metrics.PoE.RemainingPower != nil) {
+					c.logger.Debug("collected poe", zap.Int("ports", len(metrics.PoE.Ports)))
+				}
+			},
+		},
+		{
+			name: "neighbors",
+			run: func() {
+				c.collectNeighborsWithDeviceContext(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
+				if c.logger != nil {
+					c.logger.Debug("collected lldp",
+						zap.String("status", string(metrics.LLDPStatus)),
+						zap.Bool("available", metrics.LLDPAvailable),
+						zap.Int("count", len(metrics.Neighbors)))
+				}
+			},
+		},
+		{
+			name: "stp",
+			run: func() {
+				c.collectSTP(client, metrics, registry)
+				if c.logger != nil && (metrics.STP.ProtocolSpec != nil || metrics.STP.TimeSinceTopologyChange != nil || metrics.STP.TopChanges != nil) {
+					c.logger.Debug("collected stp",
+						zap.Int64p("protocol_spec", metrics.STP.ProtocolSpec),
+						zap.Int64p("time_since_topology_change", metrics.STP.TimeSinceTopologyChange),
+						zap.Int64p("top_changes", metrics.STP.TopChanges))
+				}
+			},
+		},
+		{
+			name: "switch_extended",
+			run: func() {
+				c.collectSwitchExtendedMetrics(client, metrics, registry, vendor, sysObjectID, sysDescr, diag)
+			},
+		},
+	}
+
+	for _, stage := range optionalStages {
+		if ctxErr := clientContextErr(client); ctxErr != nil {
+			if c.logger != nil {
+				c.logger.Warn("SNMP collection context expired, skipping optional stages",
+					zap.String("ip", ipAddress),
+					zap.String("stage", stage.name),
+					zap.Error(ctxErr))
+			}
+			break
+		}
+		stage.run()
 	}
 
 	elapsed := time.Since(start)
@@ -1074,10 +1132,25 @@ func (c *SNMPCollector) collectInterfaces(
 		return
 	}
 
-	fillMissingInterfaceNames(target, interfaces, registry.Common.Interfaces.IfName.OID)
-	collectInterfacePortDescriptions(target, interfaces, registry.Common.Interfaces.IfAlias.OID)
+	collectCoreInterfaceAttributes(target, interfaces, registry)
+	c.updateInterfaceRates(ipAddress, interfaces, metrics, time.Now())
 
-	speedResult, _ := target.BulkWalkAll(registry.Common.Interfaces.IfHighSpeed.OID)
+	// 次要统计列（ifAlias、错包、丢弃、单播/非单播包计数、双工状态）前检查上下文超时，
+	// 若已耗尽则直接保留核心接口列表返回，避免阻塞在老设备慢速大表上。
+	if clientContextErr(target) == nil {
+		collectSecondaryInterfaceMetrics(target, interfaces, registry)
+	}
+
+	for _, iface := range interfaces {
+		metrics.Interfaces = append(metrics.Interfaces, *iface)
+	}
+}
+
+func collectCoreInterfaceAttributes(target snmpClient, interfaces map[int]*InterfaceMetrics, registry *snmpmib.Registry) {
+	ifaceOIDs := registry.Common.Interfaces
+	fillMissingInterfaceNames(target, interfaces, ifaceOIDs.IfName.OID)
+
+	speedResult, _ := target.BulkWalkAll(ifaceOIDs.IfHighSpeed.OID)
 	for _, v := range speedResult {
 		speed, ok := numericPDUInt64(v)
 		if !ok {
@@ -1094,7 +1167,7 @@ func (c *SNMPCollector) collectInterfaces(
 	collectLegacyIfSpeed(target, interfaces, registry)
 
 	// 采集接口运行状态 IfOperStatus（1=up, 2=down, ...），用于 device_interfaces.is_up
-	if statusOID := registry.Common.Interfaces.IfOperStatus.OID; statusOID != "" {
+	if statusOID := ifaceOIDs.IfOperStatus.OID; statusOID != "" {
 		statusResult, _ := target.BulkWalkAll(statusOID)
 		for _, v := range statusResult {
 			status, ok := numericPDUInt64(v)
@@ -1109,61 +1182,18 @@ func (c *SNMPCollector) collectInterfaces(
 		}
 	}
 
-	// 接口健康类指标。四类数据回答四个不同问题：
-	// admin 状态区分「人为 shutdown」与「链路故障」；错包指向物理层劣化；
-	// 丢弃指向拥塞与 ACL/QoS 配置；双工解释错包为何升高（半双工协商失败）。
-	// 包计数是错包率与丢弃率的分母。
-	ifaceOIDs := registry.Common.Interfaces
 	walkInterfaceValues(target, ifaceOIDs.IfAdminStatus.OID, interfaces, func(iface *InterfaceMetrics, value uint64) {
 		up := value == 1
 		iface.AdminUp = &up
 	})
-	walkInterfaceValues(target, ifaceOIDs.IfInErrors.OID, interfaces, func(iface *InterfaceMetrics, value uint64) {
-		v := value
-		iface.InErrors = &v
-	})
-	walkInterfaceValues(target, ifaceOIDs.IfOutErrors.OID, interfaces, func(iface *InterfaceMetrics, value uint64) {
-		v := value
-		iface.OutErrors = &v
-	})
-	walkInterfaceValues(target, ifaceOIDs.IfInDiscards.OID, interfaces, func(iface *InterfaceMetrics, value uint64) {
-		v := value
-		iface.InDiscards = &v
-	})
-	walkInterfaceValues(target, ifaceOIDs.IfOutDiscards.OID, interfaces, func(iface *InterfaceMetrics, value uint64) {
-		v := value
-		iface.OutDiscards = &v
-	})
-	walkInterfaceValues(target, ifaceOIDs.IfInUcastPkts.OID, interfaces, func(iface *InterfaceMetrics, value uint64) {
-		v := value
-		iface.InUcastPkts = &v
-	})
-	walkInterfaceValues(target, ifaceOIDs.IfOutUcastPkts.OID, interfaces, func(iface *InterfaceMetrics, value uint64) {
-		v := value
-		iface.OutUcastPkts = &v
-	})
-	walkInterfaceValues(target, ifaceOIDs.IfInNUcastPkts.OID, interfaces, func(iface *InterfaceMetrics, value uint64) {
-		v := value
-		iface.InNUcastPkts = &v
-	})
-	walkInterfaceValues(target, ifaceOIDs.IfOutNUcastPkts.OID, interfaces, func(iface *InterfaceMetrics, value uint64) {
-		v := value
-		iface.OutNUcastPkts = &v
-	})
-	// 双工取自 EtherLike-MIB（非 IF-MIB），仅以太网口有意义，其余接口取不到属预期
-	walkInterfaceValues(target, registry.Common.Ethernet.Dot3DuplexStatus.OID, interfaces, func(iface *InterfaceMetrics, value uint64) {
-		duplex := int(value)
-		iface.DuplexStatus = &duplex
-	})
 
-	now := time.Now()
-	inResult, _ := target.BulkWalkAll(registry.Common.Interfaces.IfHCInOctets.OID)
-	outResult, _ := target.BulkWalkAll(registry.Common.Interfaces.IfHCOutOctets.OID)
+	inResult, _ := target.BulkWalkAll(ifaceOIDs.IfHCInOctets.OID)
+	outResult, _ := target.BulkWalkAll(ifaceOIDs.IfHCOutOctets.OID)
 	if len(inResult) == 0 {
-		inResult, _ = target.BulkWalkAll(registry.Common.Interfaces.IfInOctets.OID)
+		inResult, _ = target.BulkWalkAll(ifaceOIDs.IfInOctets.OID)
 	}
 	if len(outResult) == 0 {
-		outResult, _ = target.BulkWalkAll(registry.Common.Interfaces.IfOutOctets.OID)
+		outResult, _ = target.BulkWalkAll(ifaceOIDs.IfOutOctets.OID)
 	}
 
 	for _, v := range inResult {
@@ -1181,7 +1211,48 @@ func (c *SNMPCollector) collectInterfaces(
 			iface.OutOctets = &octets
 		}
 	}
+}
 
+func collectSecondaryInterfaceMetrics(target snmpClient, interfaces map[int]*InterfaceMetrics, registry *snmpmib.Registry) {
+	ifaceOIDs := registry.Common.Interfaces
+	if clientContextErr(target) != nil {
+		return
+	}
+	collectInterfacePortDescriptions(target, interfaces, ifaceOIDs.IfAlias.OID)
+
+	// 接口健康类指标与端口别名/双工状态属于次要列；每次 walk 前检查超时以便及时止损。
+	secondaryWalks := []struct {
+		oid    string
+		assign func(iface *InterfaceMetrics, value uint64)
+	}{
+		{ifaceOIDs.IfInErrors.OID, func(iface *InterfaceMetrics, value uint64) { v := value; iface.InErrors = &v }},
+		{ifaceOIDs.IfOutErrors.OID, func(iface *InterfaceMetrics, value uint64) { v := value; iface.OutErrors = &v }},
+		{ifaceOIDs.IfInDiscards.OID, func(iface *InterfaceMetrics, value uint64) { v := value; iface.InDiscards = &v }},
+		{ifaceOIDs.IfOutDiscards.OID, func(iface *InterfaceMetrics, value uint64) { v := value; iface.OutDiscards = &v }},
+		{ifaceOIDs.IfInUcastPkts.OID, func(iface *InterfaceMetrics, value uint64) { v := value; iface.InUcastPkts = &v }},
+		{ifaceOIDs.IfOutUcastPkts.OID, func(iface *InterfaceMetrics, value uint64) { v := value; iface.OutUcastPkts = &v }},
+		{ifaceOIDs.IfInNUcastPkts.OID, func(iface *InterfaceMetrics, value uint64) { v := value; iface.InNUcastPkts = &v }},
+		{ifaceOIDs.IfOutNUcastPkts.OID, func(iface *InterfaceMetrics, value uint64) { v := value; iface.OutNUcastPkts = &v }},
+		// 双工取自 EtherLike-MIB（非 IF-MIB），仅以太网口有意义，其余接口取不到属预期
+		{registry.Common.Ethernet.Dot3DuplexStatus.OID, func(iface *InterfaceMetrics, value uint64) {
+			duplex := int(value)
+			iface.DuplexStatus = &duplex
+		}},
+	}
+	for _, w := range secondaryWalks {
+		if clientContextErr(target) != nil {
+			return
+		}
+		walkInterfaceValues(target, w.oid, interfaces, w.assign)
+	}
+}
+
+func (c *SNMPCollector) updateInterfaceRates(
+	ipAddress string,
+	interfaces map[int]*InterfaceMetrics,
+	metrics *SNMPMetrics,
+	now time.Time,
+) {
 	c.mu.Lock()
 	if c.lastOctets[ipAddress] == nil {
 		c.lastOctets[ipAddress] = make(map[int]octetsCache)
@@ -1282,10 +1353,6 @@ func (c *SNMPCollector) collectInterfaces(
 	if ratedInterfaces > 0 {
 		metrics.BandwidthIn = &totalInRate
 		metrics.BandwidthOut = &totalOutRate
-	}
-
-	for _, iface := range interfaces {
-		metrics.Interfaces = append(metrics.Interfaces, *iface)
 	}
 }
 
@@ -1861,13 +1928,23 @@ func (c *SNMPCollector) collectDeviceIdentityWithDeviceContext(
 		}
 	}
 
-	if model == "" && registry != nil {
+	if registry != nil && (model == "" || version == "") {
 		if !sysObjectIDCached && sysObjID == "" {
 			sysObjID = snmpmib.NormalizeOID(readStringScalar(target, registry.Common.System.SysObjectID.OID))
 		}
-		if snmpmib.IsHuaweiFamilyVendor(registry.ResolveVendorByContext(vendor, sysObjID, descr)) {
+		effectiveVendor := registry.ResolveVendorByContext(vendor, sysObjID, descr)
+		if model == "" && snmpmib.IsHuaweiFamilyVendor(effectiveVendor) {
 			// 仅当 sysDescr 也未能解析出整机型号时，才允许回退到 hwEntityBoardName
 			model = collectHuaweiEntityModelFallbackForDevice(target, registry, catalog, sysDescrModel == "", vendor, sysObjID, descr)
+		}
+		if effectiveVendor == "qianxin" {
+			nsgModel, nsgVersion := collectQianxinIdentityFallback(target, registry)
+			if model == "" {
+				model = nsgModel
+			}
+			if version == "" {
+				version = nsgVersion
+			}
 		}
 	}
 
@@ -1930,7 +2007,7 @@ func (c *SNMPCollector) collectDeviceIdentityWithDeviceContext(
 }
 
 var genericModelPlaceholders = map[string]struct{}{
-	"switch": {}, "chassis": {}, "unknown": {}, "none": {}, "n/a": {}, "na": {}, "default": {}, "null": {}, "huawei": {}, "futurematrix": {},
+	"switch": {}, "chassis": {}, "unknown": {}, "none": {}, "n/a": {}, "na": {}, "default": {}, "null": {}, "huawei": {}, "futurematrix": {}, "qianxin": {},
 }
 
 func isGenericModelPlaceholder(value string) bool {
@@ -2303,7 +2380,14 @@ func collectDeviceSerialNumberForDevice(
 	if serial := collectDeviceSerialNumberWithCatalog(target, registry, catalog); serial != "" {
 		return serial
 	}
-	if registry == nil || !snmpmib.IsHuaweiFamilyVendor(registry.ResolveVendorByContext(vendor, sysObjectID, sysDescr)) {
+	if registry == nil {
+		return ""
+	}
+	effectiveVendor := registry.ResolveVendorByContext(vendor, sysObjectID, sysDescr)
+	if effectiveVendor == "qianxin" {
+		return collectQianxinSerialNumber(target, registry)
+	}
+	if !snmpmib.IsHuaweiFamilyVendor(effectiveVendor) {
 		return ""
 	}
 	esnOID := registry.RewriteVendorOID(vendor, sysObjectID, huaweiDeviceESNOID, sysDescr)
@@ -2314,6 +2398,43 @@ func collectDeviceSerialNumberForDevice(
 		return serial
 	}
 	return readHuaweiDeviceESN(target, esnOID+".0")
+}
+
+func collectQianxinIdentityFallback(target snmpClient, registry *snmpmib.Registry) (model, version string) {
+	if target == nil || registry == nil {
+		return "", ""
+	}
+	for _, entry := range registry.CatalogEntries("qianxin", "identity") {
+		switch entry.ID {
+		case "qianxin_nsg_hardware_model":
+			if model == "" {
+				raw := readStringScalar(target, entry.OID)
+				if !isGenericModelPlaceholder(raw) {
+					model = sanitizeIdentityValue(raw)
+				}
+			}
+		case "qianxin_nsg_software_version":
+			if version == "" {
+				raw := readStringScalar(target, entry.OID)
+				if !isGenericModelPlaceholder(raw) {
+					version = sanitizeIdentityValue(raw)
+				}
+			}
+		}
+	}
+	return model, version
+}
+
+func collectQianxinSerialNumber(target snmpClient, registry *snmpmib.Registry) string {
+	if target == nil || registry == nil {
+		return ""
+	}
+	for _, entry := range registry.CatalogEntries("qianxin", "identity") {
+		if entry.ID == "qianxin_nsg_device_serial" {
+			return readHuaweiDeviceESN(target, strings.TrimSpace(entry.OID))
+		}
+	}
+	return ""
 }
 
 func readHuaweiDeviceESN(target snmpClient, oid string) string {
@@ -2949,6 +3070,8 @@ func resolveComponentStatus(vendor, kind string, state int64) (string, string) {
 		return resolveHuaweiComponentStatus(k, state)
 	case "h3c":
 		return resolveH3CComponentStatus(k, state)
+	case "qianxin":
+		return resolveQianxinComponentStatus(k, state)
 	default:
 		if snmpmib.IsHuaweiFamilyVendor(vendor) {
 			return resolveHuaweiComponentStatus(k, state)
@@ -3167,6 +3290,27 @@ func resolveH3CComponentStatus(kind string, state int64) (string, string) {
 		}
 	}
 	return resolveDefaultComponentStatus(state)
+}
+
+func resolveQianxinComponentStatus(kind string, state int64) (string, string) {
+	switch kind {
+	case "fan":
+		if state > 0 {
+			return "正常", "normal"
+		}
+		return "异常", "critical"
+	case "power":
+		switch state {
+		case 1:
+			return "正常", "normal"
+		case 2:
+			return "异常", "critical"
+		default:
+			return "未知", "unknown"
+		}
+	default:
+		return resolveDefaultComponentStatus(state)
+	}
 }
 
 func resolveDefaultComponentStatus(state int64) (string, string) {
@@ -3561,6 +3705,8 @@ func evaluateMemoryCandidate(
 		return collectSinglePercent(client, candidate.OIDs), nil, nil
 	case "get_percent_with_size_kb":
 		return collectGetPercentWithSize(client, candidate.OIDs, 1024)
+	case "get_percent_with_size_mb":
+		return collectGetPercentWithSize(client, candidate.OIDs, 1024*1024)
 	case "get_used_free_bytes":
 		return collectGetUsedFreeBytes(client, candidate.OIDs)
 	case "host_resources_ram_storage":
@@ -3672,6 +3818,8 @@ func collectTemperatureFromCandidatesWithDiagnostics(
 			value = collectMaxTemperature(probe, candidate.OIDs, 10)
 		case "walk_max_celsius":
 			value = collectMaxTemperature(probe, candidate.OIDs, 1)
+		case "get_celsius":
+			value = collectSingleTemperature(probe, candidate.OIDs, 1)
 		}
 		recordCandidateDiagnostic(diag, "temperature", candidate.ID, candidate.Method, firstCandidateOID(candidate.OIDs), value != nil, probe, time.Since(candStart))
 		if value != nil {
@@ -3870,7 +4018,21 @@ func collectComponentsFromCatalogWithDiagnostics(
 
 		candStart := time.Now()
 		probe := newDiagnosticSNMPClient(client)
-		result, err := probe.BulkWalkAll(oid)
+		var result []gosnmp.SnmpPDU
+		var err error
+		if strings.EqualFold(strings.TrimSpace(entry.Method), "get") {
+			var packet *gosnmp.SnmpPacket
+			packet, err = probe.Get([]string{oid})
+			if err == nil && packet != nil {
+				for _, variable := range packet.Variables {
+					if !isNoSuchPDU(variable) {
+						result = append(result, variable)
+					}
+				}
+			}
+		} else {
+			result, err = probe.BulkWalkAll(oid)
+		}
 		recordCandidateDiagnostic(diag, "components", entry.ID, entry.Method, oid, err == nil && len(result) > 0, probe, time.Since(candStart))
 		if err != nil || len(result) == 0 {
 			continue
@@ -3878,12 +4040,22 @@ func collectComponentsFromCatalogWithDiagnostics(
 
 		for _, variable := range result {
 			state, ok := numericPDUInt64(variable)
+			if !ok && kind == "power" {
+				rawText := decodeSNMPTextValue(variable.Value)
+				if rawText == "" {
+					rawText = formatSNMPValue(variable.Value)
+				}
+				state, ok = parseNSGPowerStateString(rawText)
+			}
 			if !ok {
 				continue
 			}
 			index := extractOIDIndexSuffix(variable.Name, oid)
 			if index == "" {
 				index = strings.TrimSpace(variable.Name)
+			}
+			if index == "" {
+				index = "0"
 			}
 			value := state
 			components = append(components, ComponentStatusMetrics{
@@ -4310,13 +4482,27 @@ func collectGetPercentWithSize(
 	oids []string,
 	sizeMultiplier int64,
 ) (*float64, *int64, *int64) {
+	if sizeMultiplier <= 0 {
+		return nil, nil, nil
+	}
 	values := extractPacketNumbers(client, oids)
-	if len(values) < 2 || values[0] < 0 || values[0] > 100 || values[1] <= 0 {
+	if len(values) < 2 || math.IsNaN(values[0]) || math.IsInf(values[0], 0) || values[0] < 0 || values[0] > 100 {
+		return nil, nil, nil
+	}
+	if math.IsNaN(values[1]) || math.IsInf(values[1], 0) || values[1] <= 0 {
+		return nil, nil, nil
+	}
+	maxUnits := math.MaxInt64 / sizeMultiplier
+	if values[1] > float64(maxUnits) {
+		return nil, nil, nil
+	}
+	units := int64(values[1])
+	if units <= 0 || units > maxUnits {
 		return nil, nil, nil
 	}
 	usage := values[0]
-	total := int64(values[1]) * sizeMultiplier
-	used := int64(float64(total) * usage / 100)
+	total := units * sizeMultiplier
+	used := calculateUsedBytes(total, usage)
 	return &usage, &total, &used
 }
 
@@ -4459,10 +4645,9 @@ func collectGetTotalAvailKB(client snmpClient, oids []string) (*float64, *int64,
 
 // collectWalkMemSizeFree 适配华为 hwMemoryDevTable(1.3.6.1.4.1.2011.6.3.5.1) 等
 // 仅上报“内存总量/空闲量(字节)”而不直接给使用率的旧款设备：
-// walk 总量列与空闲列后求和，按 (size-free)/size 计算使用率。
-// 用于不在 entity-extension MIB(2011.5.25.31) 上报内存的设备(如 S5700)。
+// walk 总量列与空闲列后按 OID 索引后缀逐行对齐，仅汇总有效行，按 (size-free)/size 计算使用率。
 func collectWalkMemSizeFree(client snmpClient, oids []string) (*float64, *int64, *int64) {
-	if len(oids) < 2 {
+	if client == nil || len(oids) < 2 {
 		return nil, nil, nil
 	}
 	sizeResult, err1 := client.BulkWalkAll(oids[0])
@@ -4471,15 +4656,88 @@ func collectWalkMemSizeFree(client snmpClient, oids []string) (*float64, *int64,
 		return nil, nil, nil
 	}
 
-	totalSize := sumPositiveSizes(sizeResult, 1)
-	totalFree := sumPositiveSizes(freeResult, 1)
-	if totalSize <= 0 || totalFree < 0 || totalFree > totalSize {
+	sizeByIndex := indexWalkInt64BySuffix(sizeResult, oids[0])
+	freeByIndex := indexWalkInt64BySuffix(freeResult, oids[1])
+	if len(sizeByIndex) == 0 || len(freeByIndex) == 0 {
+		return nil, nil, nil
+	}
+
+	var totalSize int64
+	var totalFree int64
+	validRows := 0
+	for idx, sizeVal := range sizeByIndex {
+		if sizeVal <= 0 {
+			continue
+		}
+		freeVal, ok := freeByIndex[idx]
+		if !ok || freeVal < 0 || freeVal > sizeVal {
+			continue
+		}
+		if totalSize > math.MaxInt64-sizeVal || totalFree > math.MaxInt64-freeVal {
+			return nil, nil, nil
+		}
+		totalSize += sizeVal
+		totalFree += freeVal
+		validRows++
+	}
+	if validRows == 0 || totalSize <= 0 || totalFree < 0 || totalFree > totalSize {
 		return nil, nil, nil
 	}
 
 	used := totalSize - totalFree
 	usage := (float64(used) / float64(totalSize)) * 100
 	return &usage, &totalSize, &used
+}
+
+func indexWalkInt64BySuffix(items []gosnmp.SnmpPDU, baseOID string) map[string]int64 {
+	byIndex := make(map[string]int64, len(items))
+	for _, item := range items {
+		suffix := extractOIDIndexSuffix(item.Name, baseOID)
+		if suffix == "" {
+			continue
+		}
+		value, ok := numericPDUInt64(item)
+		if !ok {
+			continue
+		}
+		byIndex[suffix] = value
+	}
+	return byIndex
+}
+
+func parseNSGPowerStateString(raw string) (int64, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ok", "normal", "up", "on", "online", "good", "active", "1", "正常":
+		return 1, true
+	case "fault", "fail", "failed", "error", "down", "off", "offline", "abnormal", "0", "异常", "故障":
+		return 2, true
+	default:
+		return 0, false
+	}
+}
+
+func collectSingleTemperature(client snmpClient, oids []string, divisor float64) *float64 {
+	if len(oids) == 0 || divisor <= 0 {
+		return nil
+	}
+	packet, err := client.Get([]string{oids[0]})
+	if err != nil || packet == nil {
+		return nil
+	}
+	for _, variable := range packet.Variables {
+		if isNoSuchPDU(variable) {
+			continue
+		}
+		value, ok := numericPDUValue(variable)
+		if !ok {
+			continue
+		}
+		temp := value / divisor
+		if temp > 0 && temp < 150 {
+			return &temp
+		}
+	}
+	return nil
 }
 
 func collectMaxTemperature(client snmpClient, oids []string, divisor float64) *float64 {

@@ -322,3 +322,45 @@ func TestRegistry_ResolveVendorByContext_ThirdPartyAndSysDescrBoundaries(t *test
 		})
 	}
 }
+
+func TestDefaultRegistry_ShouldContainHuaweiLSWSlotCPUCandidate(t *testing.T) {
+	registry, err := snmpmib.DefaultRegistry()
+	if err != nil {
+		t.Fatalf("DefaultRegistry error: %v", err)
+	}
+
+	var lsw5MinIdx, slotCPUIdx, firstWildcardIdx = -1, -1, -1
+	var found *snmpmib.MetricCandidate
+	for idx := range registry.Metrics.CPUUsage {
+		c := registry.Metrics.CPUUsage[idx]
+		switch c.ID {
+		case "huawei_lsw_cpu_5min":
+			lsw5MinIdx = idx
+		case "huawei_lsw_slot_cpu":
+			slotCPUIdx = idx
+			found = &c
+		}
+		if firstWildcardIdx == -1 && len(c.Vendors) == 1 && c.Vendors[0] == "*" {
+			firstWildcardIdx = idx
+		}
+	}
+
+	if found == nil {
+		t.Fatal("huawei_lsw_slot_cpu candidate not found in metrics.cpu_usage")
+	}
+	if lsw5MinIdx == -1 || slotCPUIdx <= lsw5MinIdx {
+		t.Fatalf("huawei_lsw_slot_cpu index=%d should be after huawei_lsw_cpu_5min index=%d", slotCPUIdx, lsw5MinIdx)
+	}
+	if firstWildcardIdx != -1 && slotCPUIdx >= firstWildcardIdx {
+		t.Fatalf("huawei_lsw_slot_cpu index=%d should be before wildcard index=%d", slotCPUIdx, firstWildcardIdx)
+	}
+	if len(found.Vendors) != 1 || found.Vendors[0] != "huawei" {
+		t.Fatalf("vendors = %v, want [huawei]", found.Vendors)
+	}
+	if found.Method != "bulkwalk" || found.Strategy != "walk_percent" || found.Aggregate != "avg_non_zero" {
+		t.Fatalf("unexpected candidate fields: %+v", *found)
+	}
+	if len(found.OIDs) != 1 || found.OIDs[0] != "1.3.6.1.4.1.2011.2.23.1.18.4.3.1.4" {
+		t.Fatalf("oids = %v, want [1.3.6.1.4.1.2011.2.23.1.18.4.3.1.4]", found.OIDs)
+	}
+}

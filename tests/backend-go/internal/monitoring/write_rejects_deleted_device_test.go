@@ -49,7 +49,64 @@ func TestWriteDeviceMetrics_NoMetricsSkipsDeviceLookup(t *testing.T) {
 	if !errors.Is(err, monitoring.ErrNoMetrics) {
 		t.Fatalf("err = %v, want ErrNoMetrics", err)
 	}
+
+	// 空白身份字段与仅 LLDPStatus 不可达标记在无任何指标时同样触发 ErrNoMetrics。
+	_, err = writer.WriteDeviceMetrics(context.Background(), monitoring.DeviceMetricsRequest{
+		DeviceID: 6,
+		Identity: &monitoring.DeviceIdentity{
+			Model:      "   ",
+			LLDPStatus: "mib_unreachable",
+		},
+	})
+	if !errors.Is(err, monitoring.ErrNoMetrics) {
+		t.Fatalf("blank identity err = %v, want ErrNoMetrics", err)
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 仅采集到设备静态身份档案（型号/版本/设备类型），其余时序指标与接口为空时，
+// 仍应进事务更新设备档案而不返回 ErrNoMetrics 丢弃。
+func TestWriteDeviceMetrics_IdentityOnlyUpdatesDeviceWithoutErrNoMetrics(t *testing.T) {
+	db, mock, cleanup := newMonitoringGormDBWithSQLMock(t)
+	defer cleanup()
+	writer := monitoring.NewMetricsWriter(db, nil, zap.NewNop())
+
+	mock.ExpectQuery(`SELECT id FROM "devices" WHERE id = \$1 LIMIT \$2`).
+		WithArgs(12, 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(12))
+
+	mock.ExpectBegin()
+	mock.ExpectExec(`SAVEPOINT`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`UPDATE "devices" SET "model"=\$1 WHERE id = \$2 AND \(model IS NULL OR model <> \$3\)`).
+		WithArgs("S2700-9TP-SI-AC", 12, "S2700-9TP-SI-AC").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`SAVEPOINT`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`UPDATE "devices" SET "firmware_version"=\$1 WHERE id = \$2 AND \(firmware_version IS NULL OR firmware_version <> \$3\)`).
+		WithArgs("V100R006C05", 12, "V100R006C05").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`SAVEPOINT`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`UPDATE "devices" SET "detected_device_type"=\$1 WHERE id = \$2 AND \(detected_device_type IS NULL OR detected_device_type <> \$3\)`).
+		WithArgs("switch", 12, "switch").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	res, err := writer.WriteDeviceMetrics(context.Background(), monitoring.DeviceMetricsRequest{
+		DeviceID: 12,
+		Identity: &monitoring.DeviceIdentity{
+			Model:              "S2700-9TP-SI-AC",
+			FirmwareVersion:    "V100R006C05",
+			DetectedDeviceType: "switch",
+		},
+	})
+	if err != nil {
+		t.Fatalf("WriteDeviceMetrics() error = %v", err)
+	}
+	if res.DeviceMetrics != 0 || res.InterfaceMetrics != 0 {
+		t.Fatalf("unexpected WriteResult = %+v, want 0/0", res)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sqlmock expectations not met: %v", err)
 	}
 }

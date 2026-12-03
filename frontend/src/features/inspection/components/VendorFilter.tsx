@@ -24,6 +24,7 @@ const VENDORS = [
   { value: 'Huawei', label: 'Huawei' },
   { value: 'FutureMatrix', label: 'FutureMatrix' },
   { value: 'H3C', label: 'H3C' },
+  { value: 'Qianxin', label: '奇安信' },
 ]
 
 export function VendorFilter({ value, onChange, className = '' }: VendorFilterProps) {

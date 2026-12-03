@@ -43,18 +43,18 @@ const DEVICE_TYPE_ICONS: Record<DeviceType, {
 const VENDOR_OPTIONS: Array<{
   value: DeviceVendor;
   label: string;
-  hint: string;
 }> = [
-  { value: 'huawei', label: 'Huawei', hint: '华为 VRP / CloudEngine' },
-  { value: 'futurematrix', label: 'FutureMatrix', hint: 'FutureMatrix S 系列 (PEN 56813)' },
-  { value: 'h3c', label: 'H3C', hint: 'H3C Comware 系列' },
-  { value: 'other', label: '其他/未知', hint: '暂未内建厂商专属 OID' },
+  { value: 'huawei', label: 'Huawei' },
+  { value: 'futurematrix', label: 'FutureMatrix' },
+  { value: 'h3c', label: 'H3C' },
+  { value: 'qianxin', label: '奇安信' },
+  { value: 'other', label: '其他/未知' },
 ]
 
 const DEFAULT_VENDOR_BY_DEVICE_TYPE: Record<DeviceType, DeviceVendor> = {
   switch: 'huawei',
   router: 'huawei',
-  firewall: 'other',
+  firewall: 'qianxin',
   server: 'other',
   wireless_ap: 'huawei',
 }
@@ -74,7 +74,7 @@ const deviceFormSchema = z.object({
       '请输入有效的IP地址'
     ),
   device_type: z.enum(DEVICE_TYPES),
-  vendor: z.enum(['huawei', 'futurematrix', 'h3c', 'other'] as const),
+  vendor: z.enum(['huawei', 'futurematrix', 'h3c', 'qianxin', 'other'] as const),
   location: z
     .string()
     .max(200, '位置信息不能超过200个字符')
@@ -181,6 +181,7 @@ export const DeviceForm: React.FC<Props> = ({
 }) => {
   const [submitting, setSubmitting] = useState(false)
   const credentialsSectionRef = React.useRef<HTMLDivElement | null>(null)
+  const vendorTouchedRef = React.useRef(false)
 
   const isEditMode = !!initialData?.id
 
@@ -198,7 +199,8 @@ export const DeviceForm: React.FC<Props> = ({
     control,
     handleSubmit,
     watch,
-    formState: { errors, isValid }
+    setValue,
+    formState: { errors, isValid, dirtyFields }
   } = useForm<DeviceFormData>({
     resolver: zodResolver(deviceFormSchema),
     defaultValues: {
@@ -262,6 +264,9 @@ export const DeviceForm: React.FC<Props> = ({
     },
     mode: 'onChange'
   })
+
+  // 读取 dirtyFields.vendor 以触发 react-hook-form 的 formState 代理订阅
+  const isVendorDirty = Boolean(dirtyFields.vendor)
 
   // 处理表单提交（主提交与次级提交复用防重与错误兜底）
   const runSubmit = async (
@@ -341,7 +346,15 @@ export const DeviceForm: React.FC<Props> = ({
                       render={({ field }) => (
                         <SimpleSelect
                           value={field.value}
-                          onChange={field.onChange}
+                          onChange={(nextType) => {
+                            field.onChange(nextType)
+                            if (!isEditMode && !isVendorDirty && !vendorTouchedRef.current) {
+                              const mappedVendor = DEFAULT_VENDOR_BY_DEVICE_TYPE[nextType as DeviceType]
+                              if (mappedVendor) {
+                                setValue('vendor', mappedVendor, { shouldValidate: true, shouldDirty: false })
+                              }
+                            }
+                          }}
                           placeholder="选择设备类型"
                         >
                           {DEVICE_TYPE_OPTIONS.map(option => {
@@ -374,15 +387,15 @@ export const DeviceForm: React.FC<Props> = ({
                       render={({ field }) => (
                         <SimpleSelect
                           value={field.value}
-                          onChange={field.onChange}
+                          onChange={(nextVendor) => {
+                            vendorTouchedRef.current = true
+                            field.onChange(nextVendor)
+                          }}
                           placeholder="选择设备厂商"
                         >
                           {VENDOR_OPTIONS.map(option => (
                             <SelectItem key={option.value} value={option.value}>
-                              <div className="flex flex-col">
-                                <span className="font-medium">{option.label}</span>
-                                <span className="text-xs text-muted-foreground">{option.hint}</span>
-                              </div>
+                              {option.label}
                             </SelectItem>
                           ))}
                         </SimpleSelect>

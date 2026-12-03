@@ -5,11 +5,12 @@ export type DeviceStatus = 'online' | 'offline' | 'warning' | 'maintenance' | 'u
 import type { DeviceType } from '@/utils/deviceTypes'
 export type { DeviceType }
 
-// 设备厂商枚举（支持 Huawei / FutureMatrix / H3C，other 作为兜底）
+// 设备厂商枚举（支持 Huawei / FutureMatrix / H3C / Qianxin，other 作为兜底）
 export type DeviceVendor =
   | 'huawei'
   | 'futurematrix'
   | 'h3c'
+  | 'qianxin'
   | 'other'
 
 // CLI连接协议类型

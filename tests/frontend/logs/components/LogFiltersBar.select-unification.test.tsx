@@ -130,7 +130,7 @@ describe('LogFiltersBar 下拉统一化', () => {
       />
     )
 
-    const searchInput = screen.getByPlaceholderText('搜索日志内容...')
+    const searchInput = screen.getByPlaceholderText('搜索设备名、IP 或日志内容...')
     const levelSelect = screen.getByRole('combobox', { name: '日志级别筛选' })
     const facilitySelect = screen.getByRole('combobox', { name: '设施类型筛选' })
     const sourceSelect = screen.getByRole('combobox', { name: '日志来源筛选' })

@@ -413,3 +413,36 @@ func TestListAlerts_CombinesPersistedAndRequestExcludeKeywords(t *testing.T) {
 		t.Fatalf("sqlmock expectations not met: %v", err)
 	}
 }
+
+func TestListAlerts_Search_EscapesWildcardsAndMatchesDeviceNameAndIP(t *testing.T) {
+	db, mock, cleanup := newAlertsGormDBWithSQLMock(t)
+	defer cleanup()
+
+	service := alerts.NewService(db, zap.NewNop())
+	escaped := `%core\_sw\%1\\a%`
+
+	mock.ExpectQuery(`(?is)SELECT count\(\*\) FROM alerts AS a JOIN devices d ON d\.id = a\.device_id LEFT JOIN alert_rules r ON r\.id = a\.rule_id WHERE \(a\.title ILIKE \$1 OR a\.message ILIKE \$2 OR d\.name ILIKE \$3 OR CAST\(d\.ip_address AS TEXT\) ILIKE \$4\)`).
+		WithArgs(escaped, escaped, escaped, escaped).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+	mock.ExpectQuery(`(?is)SELECT a\.\*, d\.name AS device_name, d\.ip_address AS device_ip, r\.name AS rule_name FROM alerts AS a JOIN devices d ON d\.id = a\.device_id LEFT JOIN alert_rules r ON r\.id = a\.rule_id WHERE \(a\.title ILIKE \$1 OR a\.message ILIKE \$2 OR d\.name ILIKE \$3 OR CAST\(d\.ip_address AS TEXT\) ILIKE \$4\)`).
+		WithArgs(escaped, escaped, escaped, escaped, 10).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "device_id", "title", "message", "category", "severity", "status", "device_name", "device_ip", "rule_name",
+		}).AddRow(1, 2, "Port down", "msg", "network", "warning", "open", `core_sw%1\a`, "10.0.0.1", "rule1"))
+
+	rows, total, err := service.ListAlerts(context.Background(), alerts.ListAlertsFilter{
+		Page:     1,
+		PageSize: 10,
+		Search:   ` core_sw%1\a `,
+	})
+	if err != nil {
+		t.Fatalf("ListAlerts() error = %v", err)
+	}
+	if total != 1 || len(rows) != 1 {
+		t.Fatalf("ListAlerts() got total=%d len=%d, want 1/1", total, len(rows))
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sqlmock expectations not met: %v", err)
+	}
+}

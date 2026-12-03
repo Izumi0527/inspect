@@ -45,7 +45,7 @@ export const LogFiltersBar: React.FC<LogFiltersBarProps> = ({
         <div className="relative w-full sm:w-80">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/80" />
           <Input
-            placeholder="搜索日志内容..."
+            placeholder="搜索设备名、IP 或日志内容..."
             value={filters.searchQuery}
             onChange={(e) => onFilterChange('searchQuery', e.target.value)}
             className="h-9 pl-10 text-sm"

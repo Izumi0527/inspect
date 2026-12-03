@@ -30,7 +30,7 @@ export const AlertFiltersBar: React.FC<AlertFiltersBarProps> = ({
           id="alert-search-input"
           name="alert-search"
           type="text"
-          placeholder="搜索告警..."
+          placeholder="搜索设备名、IP 或告警内容..."
           value={filters.searchQuery}
           onChange={(e) => onFilterChange('searchQuery', e.target.value)}
           className="h-9 pl-10 text-sm"

@@ -510,7 +510,10 @@ func (s *Service) buildLogQuery(ctx context.Context, filter LogFilter) *gorm.DB 
 	if filter.Search != nil && strings.TrimSpace(*filter.Search) != "" {
 		// 转义 LIKE 通配符，避免用户输入的 % / _ 被解释为通配符拖慢查询、扩大匹配范围
 		pattern := "%" + common.EscapeLikePattern(strings.TrimSpace(*filter.Search)) + "%"
-		query = query.Where("(l.message ILIKE ? OR l.raw_message ILIKE ?)", pattern, pattern)
+		query = query.Where(
+			"(l.message ILIKE ? OR l.raw_message ILIKE ? OR d.name ILIKE ? OR CAST(d.ip_address AS TEXT) ILIKE ? OR CAST(l.source_ip AS TEXT) ILIKE ?)",
+			pattern, pattern, pattern, pattern, pattern,
+		)
 	}
 	query = s.applyLogExcludeKeywords(ctx, query, filter.ExcludeSearch)
 	if !filter.IncludeSelf {

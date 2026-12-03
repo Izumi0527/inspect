@@ -187,6 +187,7 @@ describe('AlertFiltersBar 下拉统一化', () => {
 
     expect(searchInput).toHaveAttribute('id', 'alert-search-input')
     expect(searchInput).toHaveAttribute('name', 'alert-search')
+    expect(searchInput).toHaveAttribute('placeholder', '搜索设备名、IP 或告警内容...')
   })
 
   it('筛选栏应收敛到紧凑工具栏规格', () => {

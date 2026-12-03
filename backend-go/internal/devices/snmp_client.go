@@ -49,9 +49,38 @@ func SNMPWalkAll(client *gosnmp.GoSNMP, rootOID string) ([]gosnmp.SnmpPDU, error
 // defaultSNMPMaxRepetitions 限制单次 GETBULK 返回行数，避免部分华为交换机大批量响应触发超时或分片丢失。
 const defaultSNMPMaxRepetitions = 10
 
-type resilientSNMPClient struct {
-	ctx    context.Context
+type snmpWalkBackend interface {
+	Get(oids []string) (*gosnmp.SnmpPacket, error)
+	BulkWalkAll(oid string) ([]gosnmp.SnmpPDU, error)
+	WalkAll(oid string) ([]gosnmp.SnmpPDU, error)
+	SNMPVersion() gosnmp.SnmpVersion
+}
+
+type gosnmpWalkBackend struct {
 	target *gosnmp.GoSNMP
+}
+
+func (b gosnmpWalkBackend) Get(oids []string) (*gosnmp.SnmpPacket, error) {
+	return b.target.Get(oids)
+}
+
+func (b gosnmpWalkBackend) BulkWalkAll(oid string) ([]gosnmp.SnmpPDU, error) {
+	return b.target.BulkWalkAll(oid)
+}
+
+func (b gosnmpWalkBackend) WalkAll(oid string) ([]gosnmp.SnmpPDU, error) {
+	return b.target.WalkAll(oid)
+}
+
+func (b gosnmpWalkBackend) SNMPVersion() gosnmp.SnmpVersion {
+	return b.target.Version
+}
+
+type resilientSNMPClient struct {
+	ctx          context.Context
+	backend      snmpWalkBackend
+	forceWalkAll bool
+	bulkVerified bool
 }
 
 func newResilientSNMPClient(target *gosnmp.GoSNMP) snmpClient {
@@ -59,34 +88,64 @@ func newResilientSNMPClient(target *gosnmp.GoSNMP) snmpClient {
 }
 
 func newResilientSNMPClientWithContext(ctx context.Context, target *gosnmp.GoSNMP) snmpClient {
-	if target != nil && ctx != nil {
+	if target == nil {
+		return &resilientSNMPClient{ctx: ctx}
+	}
+	if ctx != nil {
 		target.Context = ctx
 	}
-	return &resilientSNMPClient{ctx: ctx, target: target}
+	return newResilientSNMPClientWithBackend(ctx, gosnmpWalkBackend{target: target})
+}
+
+func newResilientSNMPClientWithBackend(ctx context.Context, backend snmpWalkBackend) snmpClient {
+	return &resilientSNMPClient{ctx: ctx, backend: backend}
+}
+
+func (c *resilientSNMPClient) ContextErr() error {
+	if c == nil || c.ctx == nil {
+		return nil
+	}
+	return c.ctx.Err()
 }
 
 func (c *resilientSNMPClient) Get(oids []string) (*gosnmp.SnmpPacket, error) {
-	if c == nil || c.target == nil {
+	if c == nil || c.backend == nil {
 		return nil, fmt.Errorf("snmp target is nil")
 	}
 	if c.ctx != nil && c.ctx.Err() != nil {
 		return nil, c.ctx.Err()
 	}
-	return c.target.Get(oids)
+	return c.backend.Get(oids)
 }
 
 func (c *resilientSNMPClient) BulkWalkAll(oid string) ([]gosnmp.SnmpPDU, error) {
-	if c == nil || c.target == nil {
+	if c == nil || c.backend == nil {
 		return nil, fmt.Errorf("snmp target is nil")
 	}
 	if c.ctx != nil && c.ctx.Err() != nil {
 		return nil, c.ctx.Err()
 	}
-	if c.target.Version == gosnmp.Version1 {
-		return c.target.WalkAll(oid)
+	if c.backend.SNMPVersion() == gosnmp.Version1 || c.forceWalkAll {
+		return c.backend.WalkAll(oid)
 	}
-	pdus, err := c.target.BulkWalkAll(oid)
+	pdus, err := c.backend.BulkWalkAll(oid)
 	if err == nil {
+		if len(pdus) > 0 {
+			c.bulkVerified = true
+			return pdus, nil
+		}
+		// gosnmp v1.38 BulkWalkAll 遇到 TooBig/GenErr/NoSuchName 会直接 break 并返回 ([], nil)，
+		// 在首次未确认设备真正支持 GETBULK 前，用 WalkAll 探测是否静默返空。
+		if !c.bulkVerified {
+			if c.ctx != nil && c.ctx.Err() != nil {
+				return nil, c.ctx.Err()
+			}
+			walkPDUs, walkErr := c.backend.WalkAll(oid)
+			if walkErr == nil && len(walkPDUs) > 0 {
+				c.forceWalkAll = true
+				return walkPDUs, nil
+			}
+		}
 		return pdus, nil
 	}
 	if c.ctx != nil && c.ctx.Err() != nil {
@@ -96,7 +155,9 @@ func (c *resilientSNMPClient) BulkWalkAll(oid string) ([]gosnmp.SnmpPDU, error) 
 	if !shouldFallbackToWalkAll(err) {
 		return nil, err
 	}
-	return c.target.WalkAll(oid)
+	// 会话级记忆：一旦确认设备不兼容 GETBULK，后续 walk 直接走 GETNEXT，避免重复触发失败与超时。
+	c.forceWalkAll = true
+	return c.backend.WalkAll(oid)
 }
 
 func shouldFallbackToWalkAll(err error) bool {

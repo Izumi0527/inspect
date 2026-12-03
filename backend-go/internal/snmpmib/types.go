@@ -470,7 +470,23 @@ func matchExplicitBrandBySysDescr(sysDescr string) string {
 		strings.HasPrefix(lower, "h3c ") {
 		return "h3c"
 	}
+	if strings.Contains(lower, "legendsec") ||
+		strings.Contains(lower, "secgate") ||
+		strings.Contains(lower, "qianxin") ||
+		hasNSGTokenPrefix(lower) {
+		return "qianxin"
+	}
 	return ""
+}
+
+func hasNSGTokenPrefix(lower string) bool {
+	for _, token := range strings.Fields(lower) {
+		trimmed := strings.TrimLeft(token, "([\"'")
+		if strings.HasPrefix(trimmed, "nsg") {
+			return true
+		}
+	}
+	return false
 }
 
 func matchVendorBySysDescr(sysDescr string) string {

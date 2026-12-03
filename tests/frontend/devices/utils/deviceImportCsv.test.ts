@@ -125,5 +125,11 @@ describe('deviceImportCsv', () => {
         expect(buildImportDevice({ name: 'fm-sw', ip: '10.0.0.10', device_type: 'switch', vendor: raw }).vendor).toBe('futurematrix')
       }
     })
+
+    it('奇安信及其别名归一化为 qianxin', () => {
+      for (const raw of ['qianxin', 'QianXin', 'qianxinnsg', 'qianxin-nsg', 'legendsec', 'secgate', 'secgatensg', 'nsg', '奇安信', '网神', '奇安信网神']) {
+        expect(buildImportDevice({ name: 'qx-fw', ip: '10.0.0.11', device_type: 'firewall', vendor: raw }).vendor).toBe('qianxin')
+      }
+    })
   })
 })

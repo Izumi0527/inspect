@@ -279,7 +279,7 @@ export const BulkDeviceImport: React.FC<BulkDeviceImportProps> = ({ isOpen, onCl
                 点击上传 CSV 文件（UTF-8 或 Excel 另存的 ANSI 编码均可）。请先使用主界面的"下载模板"按钮获取模板文件。
               </div>
               <div className="text-xs text-muted-foreground">
-                设备类型可填 switch/router/firewall/ap 或中文；厂商可填 huawei/futurematrix/h3c/other 或中文；CLI 协议留空时按填写的 SSH/Telnet 用户名自动判断。
+                设备类型可填 switch/router/firewall/ap 或中文；厂商可填 huawei/futurematrix/h3c/qianxin/other 或中文（如 华为/奇安信）；CLI 协议留空时按填写的 SSH/Telnet 用户名自动判断。
               </div>
             </div>
           </div>

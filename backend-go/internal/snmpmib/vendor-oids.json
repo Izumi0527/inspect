@@ -50,6 +50,25 @@
       "enterprise_prefixes": [
         "1.3.6.1.4.1.25506"
       ]
+    },
+    "qianxin": {
+      "display_name": "Qianxin",
+      "aliases": [
+        "qianxin",
+        "qi-anxin",
+        "qianxin_nsg",
+        "legendsec",
+        "secgate",
+        "secgatensg",
+        "secgate_nsg",
+        "nsg",
+        "奇安信",
+        "网神",
+        "奇安信网神"
+      ],
+      "enterprise_prefixes": [
+        "1.3.6.1.4.1.32328"
+      ]
     }
   },
   "common": {
@@ -467,6 +486,18 @@
         "aggregate": "avg_non_zero"
       },
       {
+        "id": "huawei_lsw_slot_cpu",
+        "vendors": [
+          "huawei"
+        ],
+        "method": "bulkwalk",
+        "oids": [
+          "1.3.6.1.4.1.2011.2.23.1.18.4.3.1.4"
+        ],
+        "strategy": "walk_percent",
+        "aggregate": "avg_non_zero"
+      },
+      {
         "id": "h3c_entity_cpu",
         "vendors": [
           "h3c"
@@ -477,6 +508,29 @@
         ],
         "strategy": "walk_percent",
         "aggregate": "avg_non_zero"
+      },
+      {
+        "id": "qianxin_nsg_cpu_usage",
+        "vendors": [
+          "qianxin"
+        ],
+        "method": "get",
+        "oids": [
+          "1.3.6.1.4.1.32328.6.1.10.1.2.0"
+        ],
+        "strategy": "get_percent"
+      },
+      {
+        "id": "qianxin_nsg_cpu_core_usage",
+        "vendors": [
+          "qianxin"
+        ],
+        "method": "bulkwalk",
+        "oids": [
+          "1.3.6.1.4.1.32328.6.1.10.1.4.1.3"
+        ],
+        "strategy": "walk_percent",
+        "aggregate": "avg_all"
       },
       {
         "id": "host_resources_processor_load",
@@ -581,6 +635,29 @@
         "aggregate": "avg_non_zero_total_sum"
       },
       {
+        "id": "qianxin_nsg_memory",
+        "vendors": [
+          "qianxin"
+        ],
+        "method": "get",
+        "oids": [
+          "1.3.6.1.4.1.32328.6.1.10.3.2.0",
+          "1.3.6.1.4.1.32328.6.1.10.3.1.0"
+        ],
+        "strategy": "get_percent_with_size_mb"
+      },
+      {
+        "id": "qianxin_nsg_memory_usage_only",
+        "vendors": [
+          "qianxin"
+        ],
+        "method": "get",
+        "oids": [
+          "1.3.6.1.4.1.32328.6.1.10.3.2.0"
+        ],
+        "strategy": "get_percent"
+      },
+      {
         "id": "host_resources_storage",
         "vendors": [
           "*"
@@ -638,6 +715,28 @@
         "method": "bulkwalk",
         "oids": [
           "1.3.6.1.4.1.25506.2.6.1.1.1.1.12"
+        ],
+        "strategy": "walk_max_celsius"
+      },
+      {
+        "id": "qianxin_nsg_system_temperature",
+        "vendors": [
+          "qianxin"
+        ],
+        "method": "get",
+        "oids": [
+          "1.3.6.1.4.1.32328.6.1.8.0"
+        ],
+        "strategy": "get_celsius"
+      },
+      {
+        "id": "qianxin_nsg_cpu_temperature",
+        "vendors": [
+          "qianxin"
+        ],
+        "method": "bulkwalk",
+        "oids": [
+          "1.3.6.1.4.1.32328.6.1.10.1.3.1.3"
         ],
         "strategy": "walk_max_celsius"
       }
@@ -1249,6 +1348,177 @@
           "method": "bulkwalk",
           "value_type": "string",
           "description": "Flash 分区名称"
+        }
+      ]
+    },
+    "qianxin": {
+      "identity": [
+        {
+          "id": "qianxin_nsg_device_type",
+          "name": "deviceType",
+          "oid": "1.3.6.1.4.1.32328.6.1.2.0",
+          "method": "get",
+          "value_type": "integer",
+          "description": "设备类型（6=firewall）"
+        },
+        {
+          "id": "qianxin_nsg_device_serial",
+          "name": "deviceSerial",
+          "oid": "1.3.6.1.4.1.32328.6.1.4.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "设备序列号"
+        },
+        {
+          "id": "qianxin_nsg_hardware_model",
+          "name": "hardwareModel",
+          "oid": "1.3.6.1.4.1.32328.6.1.5.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "设备硬件型号"
+        },
+        {
+          "id": "qianxin_nsg_hardware_version",
+          "name": "hardwareVersion",
+          "oid": "1.3.6.1.4.1.32328.6.1.6.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "设备硬件版本"
+        },
+        {
+          "id": "qianxin_nsg_software_version",
+          "name": "softwareVersion",
+          "oid": "1.3.6.1.4.1.32328.6.1.7.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "设备软件版本"
+        }
+      ],
+      "environment": [
+        {
+          "id": "qianxin_nsg_fan_speed",
+          "name": "fanSpeedSpeed",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.5.1.1.3",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "unit": "RPM",
+          "description": "设备风扇转速"
+        },
+        {
+          "id": "qianxin_nsg_power_state",
+          "name": "powerState",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.6.2.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "电源状态"
+        },
+        {
+          "id": "qianxin_nsg_power_curr",
+          "name": "powerCurr",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.6.3.0",
+          "method": "get",
+          "value_type": "integer",
+          "unit": "W",
+          "description": "电源当前功率"
+        }
+      ],
+      "disk": [
+        {
+          "id": "qianxin_nsg_cf_disk_capacity",
+          "name": "CFDiskCapacity",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.2.1.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "unit": "MB",
+          "description": "CF卡磁盘容量"
+        },
+        {
+          "id": "qianxin_nsg_cf_disk_usage",
+          "name": "CFDiskPercentUsage",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.2.2.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "unit": "%",
+          "description": "CF卡磁盘使用率"
+        },
+        {
+          "id": "qianxin_nsg_hard_disk_capacity",
+          "name": "hardDiskCapacity",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.2.3.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "unit": "MB",
+          "description": "硬盘容量"
+        },
+        {
+          "id": "qianxin_nsg_hard_disk_usage",
+          "name": "hardDiskPercentUsage",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.2.4.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "unit": "%",
+          "description": "硬盘使用率"
+        }
+      ],
+      "session": [
+        {
+          "id": "qianxin_nsg_session_max",
+          "name": "sessionMaxNumber",
+          "oid": "1.3.6.1.4.1.32328.6.2.1.1.0",
+          "method": "get",
+          "value_type": "integer",
+          "description": "最大会话数"
+        },
+        {
+          "id": "qianxin_nsg_session_current",
+          "name": "sessionCurrentNumber",
+          "oid": "1.3.6.1.4.1.32328.6.2.1.2.0",
+          "method": "get",
+          "value_type": "integer",
+          "description": "当前并发会话数"
+        },
+        {
+          "id": "qianxin_nsg_session_create",
+          "name": "sessionCreateNumber",
+          "oid": "1.3.6.1.4.1.32328.6.2.1.3.0",
+          "method": "get",
+          "value_type": "integer",
+          "description": "新建并发会话数"
+        },
+        {
+          "id": "qianxin_nsg_nat_port_pool_usage",
+          "name": "NATPortPoolPercentUsage",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.4.1.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "unit": "%",
+          "description": "NAT 端口池使用率"
+        }
+      ],
+      "ha": [
+        {
+          "id": "qianxin_nsg_ha_state",
+          "name": "HAState",
+          "oid": "1.3.6.1.4.1.32328.6.11.1.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "HA 管理状态"
+        },
+        {
+          "id": "qianxin_nsg_ha_group_mng_state",
+          "name": "HAGroupMngState",
+          "oid": "1.3.6.1.4.1.32328.6.11.9.1.1.2",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "HA 组管理状态"
+        },
+        {
+          "id": "qianxin_nsg_ha_group_forward_state",
+          "name": "HAGroupForwardState",
+          "oid": "1.3.6.1.4.1.32328.6.11.9.1.1.3",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "HA 组转发状态"
         }
       ]
     }

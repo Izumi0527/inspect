@@ -4,7 +4,7 @@ import { DeviceFormData } from '../components/forms/DeviceForm'
 const defaultVendorMap: Record<string, string> = {
   switch: 'huawei',
   router: 'huawei',
-  firewall: 'other',
+  firewall: 'qianxin',
   server: 'other',
   wireless_ap: 'huawei',
 }

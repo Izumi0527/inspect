@@ -309,7 +309,7 @@ func normalizeLogVendor(vendor string) string {
 	}
 	if reg, err := snmpmib.DefaultRegistry(); err == nil && reg != nil {
 		if resolved := reg.ResolveVendor(trimmed); resolved != "" {
-			if resolved == "huawei" || resolved == "futurematrix" || resolved == "h3c" {
+			if resolved == "huawei" || resolved == "futurematrix" || resolved == "h3c" || resolved == "qianxin" {
 				return resolved
 			}
 		}
@@ -322,6 +322,8 @@ func normalizeLogVendor(vendor string) string {
 		return "futurematrix"
 	case "h3c", "h3c_comware", "h3c-comware":
 		return "h3c"
+	case "qianxin", "qi-anxin", "qianxin_nsg", "legendsec", "secgate", "secgatensg", "secgate_nsg", "nsg", "奇安信", "网神", "奇安信网神":
+		return "qianxin"
 	default:
 		return lower
 	}

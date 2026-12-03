@@ -202,4 +202,54 @@ describe('deviceFormMapper', () => {
 
     expect(payload.vendor).toBe('huawei')
   })
+
+  it('firewall 未显式指定 vendor 时默认映射为 qianxin', () => {
+    const payload = mapFormDataToApiPayload({
+      name: 'fw-01',
+      ip: '10.0.0.9',
+      device_type: 'firewall',
+      location: '',
+      description: '',
+      cli_protocol: 'none',
+      ssh_config: {
+        username: '',
+        password: '',
+        port: 22,
+        use_key_auth: false,
+        private_key: '',
+      },
+      telnet_config: {
+        username: '',
+        password: '',
+        port: 23,
+        enable_password: '',
+      },
+      snmp_config: {
+        version: 'v2c',
+        port: 161,
+        v2c_config: {
+          community: 'public',
+          write_community: '',
+        },
+        v3_config: {
+          username: '',
+          security_level: 'noAuthNoPriv',
+          auth_protocol: 'SHA',
+          auth_password: '',
+          priv_protocol: 'AES128',
+          priv_password: '',
+          context_name: '',
+        },
+      },
+      advanced_config: {
+        timeout: 30,
+        retry: 3,
+      },
+      snmp_community: 'public',
+      ssh_username: '',
+      ssh_password: '',
+    } as any)
+
+    expect(payload.vendor).toBe('qianxin')
+  })
 })
