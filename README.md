@@ -38,12 +38,12 @@ less inspect-installer.sh
 sudo bash inspect-installer.sh --domain inspect.example.com
 ```
 
-生产环境建议锁定版本，避免装到预期之外的版本。通过 `--version` 指定发布 tag（如 `v1.1.33`），默认拉取 `latest` Release；国内网络默认通过 `https://ghfast.top/` 加速，可通过 `--gh-proxy ''` 直连 GitHub：
+生产环境建议锁定版本，避免装到预期之外的版本。通过 `--version` 指定发布 tag（如 `v1.1.34`），默认拉取 `latest` Release；国内网络默认通过 `https://ghfast.top/` 加速，可通过 `--gh-proxy ''` 直连 GitHub：
 
 ```bash
 # 锁定到指定 Release 版本并跳过交互确认
-curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.33/scripts/inspect-installer.sh \
-  | sudo bash -s -- --domain inspect.example.com --version v1.1.33 --yes
+curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.34/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.34 --yes
 ```
 
 - `inspect-installer.sh` 为单文件自包含脚本（`--mode auto` 自动识别首次安装或原地升级），常用参数：`--domain`、`--version`、`--gh-proxy`、`--keep-releases`、`--keep-backups`、`--pg-data-disk`、`--skip-firewall`、`--dry-run`、`--yes`。
@@ -95,7 +95,7 @@ Firefox 使用独立证书库，需在 `设置 → 隐私与安全 → 证书 �
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
   | sudo bash -s -- --yes                                # 升级到最新 Release
-sudo bash inspect-installer.sh --version v1.1.33 --yes   # 锁定到指定 Release 版本
+sudo bash inspect-installer.sh --version v1.1.34 --yes   # 锁定到指定 Release 版本
 sudo bash inspect-installer.sh --dry-run                 # 仅打印将执行的操作，不产生任何变更
 sudo bash inspect-installer.sh --force --yes             # 目标与当前一致时仍强制重新下载覆盖
 sudo bash inspect-installer.sh --keep-releases 3 --yes   # 升级成功后保留最近 3 个历史版本（默认 2）
@@ -237,7 +237,7 @@ REDIS_URL=redis://:dev_redis_2024@127.0.0.1:16380/0
 
 Made with ❤️ by Izumi0527
 
-**项目版本**: v1.1.33 | **API版本**: v1.1.33 | **最后更新**: 2026-12-01
+**项目版本**: v1.1.34 | **API版本**: v1.1.34 | **最后更新**: 2026-12-04
 
 版本号权威源为仓库根 `VERSION` 文件
 
