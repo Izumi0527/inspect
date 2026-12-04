@@ -6,7 +6,6 @@
  */
 
 import { useState, useEffect } from 'react'
-import Link from 'next/link'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -223,32 +222,19 @@ function LoginPage() {
             </div>
 
             {/* 记住我选项 */}
-            <div className="flex items-center justify-between">
-              {rememberMeEnabled ? (
-                <div className="flex items-center">
-                  <input
-                    {...register('remember_me')}
-                    id="remember_me"
-                    type="checkbox"
-                    className="h-4 w-4 text-blue-600 dark:text-blue-300 focus:ring-blue-500 border-input rounded"
-                  />
-                  <label htmlFor="remember_me" className="ml-2 block text-sm text-slate-700 dark:text-gray-300">
-                    记住我
-                  </label>
-                </div>
-              ) : (
-                <div />
-              )}
-
-              <div className="text-sm">
-                <Link
-                  href="/forgot-password"
-                  className="text-blue-600 dark:text-blue-300 hover:text-blue-500 font-medium"
-                >
-                  忘记密码？
-                </Link>
+            {rememberMeEnabled && (
+              <div className="flex items-center">
+                <input
+                  {...register('remember_me')}
+                  id="remember_me"
+                  type="checkbox"
+                  className="h-4 w-4 text-blue-600 dark:text-blue-300 focus:ring-blue-500 border-input rounded"
+                />
+                <label htmlFor="remember_me" className="ml-2 block text-sm text-slate-700 dark:text-gray-300">
+                  记住我
+                </label>
               </div>
-            </div>
+            )}
 
             {/* 登录按钮 */}
             <button
@@ -275,28 +261,12 @@ function LoginPage() {
               {isSubmitting || isLoading ? '正在登录...' : '立即登录'}
             </button>
           </form>
-
-          {/* 底部链接 */}
-          <div className="mt-6 text-center">
-            <p className="text-sm text-slate-600 dark:text-gray-300">
-              还没有账户？{' '}
-              <Link
-                href="/register"
-                className="font-medium text-blue-600 dark:text-blue-300 hover:text-blue-500"
-              >
-                联系管理员
-              </Link>
-            </p>
-          </div>
         </div>
 
         {/* 系统信息 */}
         <div className="text-center">
           <p className="text-xs text-slate-500 dark:text-gray-400">
             企业级网络设备巡检与监控平台 v{APP_VERSION}
-          </p>
-          <p className="text-xs text-slate-400 dark:text-gray-500 mt-1">
-            基于 React 19 + Next.js 15 构建
           </p>
         </div>
       </div>
