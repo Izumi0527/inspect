@@ -492,7 +492,7 @@ class HttpClient {
       } catch (error) {
         if (timedOut) {
           throw new ApiClientError({
-            message: `请求超时（超过 ${Math.ceil(timeout / 1000)} 秒），请稍后刷新查看`,
+            message: `服务响应超时（${Math.ceil(timeout / 1000)}秒），可能是当前查询数据量较大或后端较忙，请稍后重试`,
             type: 'REQUEST_TIMEOUT',
             status: 408,
           })

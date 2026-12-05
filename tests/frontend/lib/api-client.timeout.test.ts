@@ -30,7 +30,7 @@ describe('api-client 超时语义化错误', () => {
       name: 'ApiClientError',
       status: 408,
       type: 'REQUEST_TIMEOUT',
-      message: '请求超时（超过 60 秒），请稍后刷新查看',
+      message: '服务响应超时（60秒），可能是当前查询数据量较大或后端较忙，请稍后重试',
     })
 
     await jest.advanceTimersByTimeAsync(60000)

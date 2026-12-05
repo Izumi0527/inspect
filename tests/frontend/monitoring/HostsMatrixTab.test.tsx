@@ -383,4 +383,38 @@ describe('设备监控矩阵 HostsMatrixTab (Task 10)', () => {
     expect(screen.getByTitle('暂无物理端口采集数据')).toHaveTextContent('—')
     expect(screen.getByText('未采集')).toBeInTheDocument()
   })
+
+  it('列表加载失败时展示温和错误提示并支持点击立即重试', async () => {
+    const user = userEvent.setup()
+    const timeoutErr = new Error(
+      '服务响应超时（60秒），可能是当前查询数据量较大或后端较忙，请稍后重试'
+    )
+    ;(getMonitoringHosts as jest.Mock)
+      .mockRejectedValueOnce(timeoutErr)
+      .mockRejectedValueOnce(timeoutErr)
+      .mockResolvedValueOnce(mockMatrixResponse)
+
+    renderWithQuery(
+      <HostsMatrixTab
+        activeGroupId={null}
+        initialStatusFilter={null}
+        onSelectGroup={jest.fn()}
+        onSelectHost={jest.fn()}
+      />
+    )
+
+    expect(
+      await screen.findByText(
+        '服务响应超时（60秒），可能是当前查询数据量较大或后端较忙，请稍后重试',
+        {},
+        { timeout: 3000 }
+      )
+    ).toBeInTheDocument()
+
+    const retryBtn = screen.getByRole('button', { name: '立即重试' })
+    await user.click(retryBtn)
+
+    expect(await screen.findByText('Core-SW-01')).toBeInTheDocument()
+    expect(getMonitoringHosts).toHaveBeenCalledTimes(3)
+  })
 })

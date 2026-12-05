@@ -160,9 +160,9 @@ export function MonitoringDashboard() {
       )}
 
       {/* 资源监控卡片 */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-stretch">
         {/* CPU */}
-        <Card className="p-4">
+        <Card className="p-4 h-full flex flex-col">
           <div className="flex items-center gap-2 mb-4">
             <Cpu className="w-5 h-5 text-blue-600" />
             <h3 className="font-semibold">CPU</h3>
@@ -194,7 +194,7 @@ export function MonitoringDashboard() {
         </Card>
 
         {/* 内存 */}
-        <Card className="p-4">
+        <Card className="p-4 h-full flex flex-col">
           <div className="flex items-center gap-2 mb-4">
             <MemoryStick className="w-5 h-5 text-green-600" />
             <h3 className="font-semibold">内存</h3>
@@ -224,10 +224,10 @@ export function MonitoringDashboard() {
             </div>
           </div>
         </Card>
-      </div>
 
-      {/* 磁盘存储 */}
-      <DiskStorageCard disk={metrics.disk} formatBytes={formatBytes} />
+        {/* 磁盘存储 */}
+        <DiskStorageCard disk={metrics.disk} formatBytes={formatBytes} />
+      </div>
 
       {/* 网络流量 */}
       <Card className="p-4">

@@ -12,6 +12,7 @@ interface DiskStorageCardProps {
 
 interface DiskPartitionItemProps {
   partition: DiskPartitionMetrics
+  index: number
   formatBytes: (bytes: number) => string
 }
 
@@ -28,9 +29,17 @@ function getUsageTone(usage: number, role: DiskPartitionMetrics['role']) {
   return { text: 'text-purple-600', bar: 'bg-purple-600' }
 }
 
+function sortPartitions(partitions: DiskPartitionMetrics[]): DiskPartitionMetrics[] {
+  return [...partitions].sort((a, b) => {
+    const rankA = a.role === 'system' ? 0 : 1
+    const rankB = b.role === 'system' ? 0 : 1
+    return rankA - rankB
+  })
+}
+
 function resolvePartitions(disk: SystemMetrics['disk']): DiskPartitionMetrics[] {
   if (disk.partitions && disk.partitions.length > 0) {
-    return disk.partitions
+    return sortPartitions(disk.partitions)
   }
   if (disk.total > 0) {
     return [
@@ -50,43 +59,39 @@ function resolvePartitions(disk: SystemMetrics['disk']): DiskPartitionMetrics[] 
   return []
 }
 
-function DiskPartitionItem({ partition, formatBytes }: DiskPartitionItemProps) {
+function DiskPartitionItem({ partition, index, formatBytes }: DiskPartitionItemProps) {
   const isSystem = partition.role === 'system'
   const safeUsage = Number.isFinite(partition.usage) ? Math.max(0, partition.usage) : 0
   const clampedWidth = Math.min(safeUsage, 100)
   const tone = getUsageTone(safeUsage, partition.role)
   const roleLabel = partition.label || (isSystem ? '系统盘' : '数据盘')
   const badgeClass = isSystem
-    ? 'shrink-0 bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-200'
-    : 'shrink-0 bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-200'
+    ? 'shrink-0 whitespace-nowrap text-[11px] px-1.5 py-0.5 bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-200'
+    : 'shrink-0 whitespace-nowrap text-[11px] px-1.5 py-0.5 bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-200'
+  const itemClass = index > 0 ? 'pt-3 border-t border-border/70 space-y-2' : 'space-y-2'
 
   return (
-    <div
-      data-testid={`disk-partition-${partition.mountpoint}`}
-      className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-2.5"
-    >
+    <div data-testid={`disk-partition-${partition.mountpoint}`} className={itemClass}>
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <Badge className={badgeClass}>{roleLabel}</Badge>
-          <span className="font-mono font-semibold text-sm truncate">
-            {partition.mountpoint}
-          </span>
+          <span className="font-mono text-xs font-semibold truncate">{partition.mountpoint}</span>
           {partition.fsType ? (
-            <span className="shrink-0 text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-mono">
+            <span className="text-[11px] text-muted-foreground shrink-0 font-mono">
               {partition.fsType}
             </span>
           ) : null}
         </div>
-        <span className={`shrink-0 text-lg font-bold tabular-nums ${tone.text}`}>
+        <span className={`text-base font-bold tabular-nums shrink-0 ${tone.text}`}>
           {safeUsage.toFixed(1)}%
         </span>
       </div>
 
-      <div className="w-full bg-muted rounded-full h-2.5">
-        <div className={`h-2.5 rounded-full ${tone.bar}`} style={{ width: `${clampedWidth}%` }} />
+      <div className="w-full bg-muted rounded-full h-2">
+        <div className={`h-2 rounded-full ${tone.bar}`} style={{ width: `${clampedWidth}%` }} />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
         <span>已用: {formatBytes(partition.used)}</span>
         <span>可用: {formatBytes(partition.free)}</span>
         <span>总计: {formatBytes(partition.total)}</span>
@@ -99,28 +104,26 @@ export function DiskStorageCard({ disk, formatBytes }: DiskStorageCardProps) {
   const partitions = resolvePartitions(disk)
   const systemCount = partitions.filter((p) => p.role === 'system').length
   const dataCount = partitions.filter((p) => p.role === 'data').length
-  const gridColsClass =
-    partitions.length >= 3
-      ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
-      : 'grid-cols-1 md:grid-cols-2'
 
   return (
-    <Card className="p-4">
+    <Card className="p-4 h-full flex flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <div className="flex items-center gap-2">
-          <HardDrive className="w-5 h-5 text-purple-600" />
-          <h2 className="text-lg font-semibold">磁盘存储</h2>
+        <div className="flex items-center gap-2 min-w-0">
+          <HardDrive className="w-5 h-5 text-purple-600 shrink-0" />
+          <h3 className="font-semibold">磁盘存储</h3>
         </div>
-        <div className="flex items-center gap-2 text-xs">
-          <Badge className="shrink-0 bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-200">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Badge className="shrink-0 whitespace-nowrap text-[11px] px-1.5 py-0.5 bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-200">
             系统盘 {systemCount}
           </Badge>
           {dataCount > 0 ? (
-            <Badge className="shrink-0 bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-200">
+            <Badge className="shrink-0 whitespace-nowrap text-[11px] px-1.5 py-0.5 bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-200">
               数据盘 {dataCount}
             </Badge>
           ) : (
-            <span className="text-muted-foreground">未检测到独立数据盘</span>
+            <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+              未检测到独立数据盘
+            </span>
           )}
         </div>
       </div>
@@ -128,11 +131,12 @@ export function DiskStorageCard({ disk, formatBytes }: DiskStorageCardProps) {
       {partitions.length === 0 ? (
         <p className="text-sm text-muted-foreground">暂无磁盘分区数据</p>
       ) : (
-        <div className={`grid ${gridColsClass} gap-3`}>
+        <div className="space-y-3">
           {partitions.map((partition, index) => (
             <DiskPartitionItem
               key={`${partition.role}:${partition.mountpoint}:${index}`}
               partition={partition}
+              index={index}
               formatBytes={formatBytes}
             />
           ))}

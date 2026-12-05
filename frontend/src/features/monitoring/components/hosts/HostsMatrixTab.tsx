@@ -206,6 +206,7 @@ export function HostsMatrixTab({
           onSelectHost={onSelectHost}
           onPageChange={state.setPage}
           onPageSizeChange={state.setPageSize}
+          onRetry={() => void state.hostsQuery.refetch()}
         />
       </div>
     </div>

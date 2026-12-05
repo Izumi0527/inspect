@@ -1,6 +1,8 @@
 'use client'
 
+import { AlertCircle } from 'lucide-react'
 import { Pagination } from '@/components/atoms/pagination'
+import { Button } from '@/components/ui/button'
 import type {
   CrossModulePermissions,
   HostMatrixItem,
@@ -24,6 +26,7 @@ export interface HostsMatrixTableProps {
   onSelectHost: (deviceId: number) => void
   onPageChange: (page: number) => void
   onPageSizeChange: (pageSize: number) => void
+  onRetry?: () => void
 }
 
 export function HostsMatrixTable({
@@ -43,6 +46,7 @@ export function HostsMatrixTable({
   onSelectHost,
   onPageChange,
   onPageSizeChange,
+  onRetry,
 }: HostsMatrixTableProps) {
   const inspectionsAllowed = permissions ? permissions.inspections.allowed : true
   const logsAllowed = permissions ? permissions.logs.allowed : true
@@ -86,8 +90,26 @@ export function HostsMatrixTable({
               </tr>
             ) : isError ? (
               <tr>
-                <td colSpan={11} className="px-4 py-10 text-center text-sm text-danger">
-                  {errorMessage || '设备监控矩阵加载失败'}
+                <td colSpan={11} className="px-4 py-10 text-center">
+                  <div className="mx-auto flex max-w-md flex-col items-center gap-2.5">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-danger-soft text-danger">
+                      <AlertCircle className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <p className="text-sm text-foreground">
+                      {errorMessage || '设备监控列表加载失败，请稍后重试'}
+                    </p>
+                    {onRetry ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={onRetry}
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        立即重试
+                      </Button>
+                    ) : null}
+                  </div>
                 </td>
               </tr>
             ) : items.length === 0 ? (

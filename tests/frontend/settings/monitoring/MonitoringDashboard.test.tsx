@@ -204,4 +204,55 @@ describe('MonitoringDashboard 磁盘存储分区展示', () => {
     expect(data2Card.getByText('120.5%')).toHaveClass('text-red-600')
     expect(data2Card.getByText('可用: 0 B')).toBeInTheDocument()
   })
+
+  it('CPU、内存、磁盘存储位于同一三列网格容器，且数据盘在前时仍保持系统盘在上、数据盘在下', async () => {
+    const { container } = renderDashboard({
+      total: 1000 * GIB,
+      used: 109 * GIB,
+      free: 891 * GIB,
+      usage: 10.9,
+      partitions: [
+        {
+          mountpoint: '/data',
+          device: '/dev/sdb1',
+          fsType: 'xfs',
+          role: 'data',
+          label: '数据盘',
+          total: 900 * GIB,
+          used: 18 * GIB,
+          free: 882 * GIB,
+          usage: 2.0,
+        },
+        {
+          mountpoint: '/',
+          device: '/dev/sda1',
+          fsType: 'ext4',
+          role: 'system',
+          label: '系统盘',
+          total: 100 * GIB,
+          used: 89 * GIB,
+          free: 11 * GIB,
+          usage: 89.0,
+        },
+      ],
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText('磁盘存储')).toBeInTheDocument()
+    })
+
+    const grid = container.querySelector('.md\\:grid-cols-3')
+    expect(grid).not.toBeNull()
+    expect(within(grid as HTMLElement).getByText('CPU')).toBeInTheDocument()
+    expect(within(grid as HTMLElement).getByText('内存')).toBeInTheDocument()
+    expect(within(grid as HTMLElement).getByText('磁盘存储')).toBeInTheDocument()
+
+    const partitionNodes = Array.from(
+      container.querySelectorAll('[data-testid^="disk-partition-"]')
+    )
+    expect(partitionNodes.map((node) => node.getAttribute('data-testid'))).toEqual([
+      'disk-partition-/',
+      'disk-partition-/data',
+    ])
+  })
 })
