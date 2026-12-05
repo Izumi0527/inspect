@@ -49,11 +49,16 @@ scripts/
 
 ```bash
 # 从 GitHub 拉取最新 Release 并完成原生安装（PostgreSQL 16 + Redis + 后端 + 前端 + Nginx）
-curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
   | sudo bash -s -- --domain inspect.example.com --yes
 
-# 锁定到指定 Release 版本，并挂载独立 PostgreSQL 数据盘
-curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
+# 国内镜像加速拉取脚本并锁定到指定 Release 版本，同时挂载独立 PostgreSQL 数据盘（指定 --version 可跳过 GitHub API 查询）
+curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.37 \
+    --pg-data-disk /dev/sdb --yes
+
+# 直连 GitHub 锁定到指定 Release 版本
+curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
   | sudo bash -s -- --domain inspect.example.com --version v1.1.37 \
     --pg-data-disk /dev/sdb --yes
 ```
@@ -62,7 +67,11 @@ curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37
 
 ```bash
 # 升级到最新 Release（自动检测 /opt/inspect/config/.env）
-curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+  | sudo bash -s -- --yes
+
+# 国内镜像加速拉取脚本并升级到最新 Release
+curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
   | sudo bash -s -- --yes
 
 # 指定目标版本 / 预演 / 强制同版本覆盖 / 自定义历史版本保留数

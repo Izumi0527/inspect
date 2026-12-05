@@ -33,7 +33,9 @@
 
 ```bash
 # 推荐：先取回脚本审阅再执行
-curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh -o inspect-installer.sh
+curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh -o inspect-installer.sh
+# 国内加速备用：
+# curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh -o inspect-installer.sh
 less inspect-installer.sh
 sudo bash inspect-installer.sh --domain inspect.example.com
 ```
@@ -41,8 +43,12 @@ sudo bash inspect-installer.sh --domain inspect.example.com
 生产环境建议锁定版本，避免装到预期之外的版本。通过 `--version` 指定发布 tag（如 `v1.1.37`），默认拉取 `latest` Release；国内网络默认通过 `https://ghfast.top/` 加速，可通过 `--gh-proxy ''` 直连 GitHub：
 
 ```bash
-# 锁定到指定 Release 版本并跳过交互确认
-curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
+# 锁定到指定 Release 版本并跳过交互确认（指定 --version 可跳过 GitHub API 查询）
+curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.37 --yes
+
+# 国内镜像加速拉取脚本并锁定版本：
+curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
   | sudo bash -s -- --domain inspect.example.com --version v1.1.37 --yes
 ```
 
@@ -93,8 +99,11 @@ Firefox 使用独立证书库，需在 `设置 → 隐私与安全 → 证书 �
 已部署机器同样使用 [`scripts/inspect-installer.sh`](scripts/inspect-installer.sh) 原地升级（检测到 `/opt/inspect/config/.env` 存在时自动进入升级模式，也可显式 `--mode upgrade`）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
   | sudo bash -s -- --yes                                # 升级到最新 Release
+# 国内镜像加速拉取脚本并升级到最新 Release：
+curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+  | sudo bash -s -- --yes
 sudo bash inspect-installer.sh --version v1.1.37 --yes   # 锁定到指定 Release 版本
 sudo bash inspect-installer.sh --dry-run                 # 仅打印将执行的操作，不产生任何变更
 sudo bash inspect-installer.sh --force --yes             # 目标与当前一致时仍强制重新下载覆盖

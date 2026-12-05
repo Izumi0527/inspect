@@ -2,11 +2,15 @@
 # 企业级网络设备巡检系统 - Ubuntu 一键安装与原地升级器（单文件自包含，零源码编译）
 #
 # 用法（首次安装）:
-#   curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+#   curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
 #     | sudo bash -s -- --domain inspect.example.com --yes
 #
+# 用法（国内加速，指定 --version 可跳过 GitHub API 查询）:
+#   curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+#     | sudo bash -s -- --domain inspect.example.com --version v1.1.37 --yes
+#
 # 用法（原地升级，自动检测 /opt/inspect/config/.env）:
-#   curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+#   curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
 #     | sudo bash -s -- --yes
 #
 # 设计约束:
@@ -48,7 +52,8 @@ main() {
 
     local GH_PROXY="${GH_PROXY:-https://ghfast.top/}"
     local WGET_RETRY_OPTS="--tries=3 --timeout=30"
-    local CURL_RETRY_OPTS="--retry 3 --retry-delay 2 --connect-timeout 15 --max-time 120"
+    local CURL_RETRY_OPTS="--retry 3 --retry-delay 2 --connect-timeout 15 --max-time 180 --speed-limit 1024 --speed-time 30"
+    local CURL_API_OPTS="--retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 --speed-limit 100 --speed-time 15"
     local FETCH_TIMEOUT="${FETCH_TIMEOUT:-600}"
     local CMD_TIMEOUT="${CMD_TIMEOUT:-1800}"
     local APT_OPTS="-o DPkg::Lock::Timeout=300"
@@ -100,7 +105,7 @@ main() {
     info()    { color "36" "$*"; }
     success() { color "32" "✅ $*"; }
     warn()    { color "33" "⚠️  $*"; }
-    error()   { color "31" "❌ $*"; }
+    error()   { color "31" "❌ $*" >&2; }
     dim()     { color "90" "$*"; }
 
     die() {
@@ -216,11 +221,16 @@ main() {
         local url rc=1
         for url in "$@"; do
             info "  ↓ ${url}"
+            local label_name="${url##*/}"
+            label_name="${label_name%%\?*}"
+            heartbeat_start "下载 ${label_name}"
             if with_timeout "$FETCH_TIMEOUT" "download ${url}" \
                 curl -fsSL ${CURL_RETRY_OPTS} -o "$dest" "$url"; then
+                heartbeat_stop
                 rc=0
                 break
             fi
+            heartbeat_stop
             rm -f "$dest" 2>/dev/null || true
             warn "  该源下载失败，尝试回退下一源（如有）"
         done
@@ -323,11 +333,15 @@ main() {
 
 示例:
   # 首次安装（自动拉取最新 Release）
-  curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+  curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
     | sudo bash -s -- --domain inspect.example.com --yes
 
+  # 国内加速安装并锁定版本（指定 --version 可跳过 GitHub API 查询）
+  curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+    | sudo bash -s -- --domain inspect.example.com --version v1.1.37 --yes
+
   # 升级到最新 Release（或指定 --version v1.2.0）
-  curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
+  curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
     | sudo bash -s -- --yes
 EOF
     }
@@ -420,13 +434,40 @@ EOF
         local tag="" ver=""
 
         if [[ "$req" == "latest" ]]; then
+            local api_opts="${CURL_API_OPTS:-${CURL_RETRY_OPTS:-}}"
             local api_url="https://api.github.com/repos/${REPO_SLUG}/releases/latest"
             local json=""
-            json="$(curl -fsSL ${CURL_RETRY_OPTS} -H "Accept: application/vnd.github+json" "$api_url" 2>/dev/null)" \
-                || die "无法从 GitHub Releases API 获取最新版本 (${api_url})，请检查网络或用 --version vX.Y.Z 显式指定"
-            tag="$(grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"$json" | head -1 \
-                | sed -E 's/^"tag_name"[[:space:]]*:[[:space:]]*"([^"]*)"$/\1/' || true)"
-            [[ -n "$tag" ]] || die "GitHub Releases API 响应中未找到 tag_name"
+            json="$(curl -fsSL ${api_opts} -H "Accept: application/vnd.github+json" "$api_url" 2>/dev/null || true)"
+            if [[ -n "$json" ]]; then
+                tag="$(grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"$json" | head -1 \
+                    | sed -E 's/^"tag_name"[[:space:]]*:[[:space:]]*"([^"]*)"$/\1/' || true)"
+            fi
+
+            if [[ -z "$tag" ]]; then
+                if declare -F warn >/dev/null 2>&1; then
+                    warn "GitHub Releases API 查询失败或未返回 tag_name，尝试通过镜像/网页回退解析..." >&2
+                fi
+                local fallback_urls=()
+                if [[ -n "${GH_PROXY:-}" ]]; then
+                    fallback_urls+=("${GH_PROXY%/}/https://github.com/${REPO_SLUG}/releases/latest")
+                fi
+                fallback_urls+=("https://github.com/${REPO_SLUG}/releases/latest")
+
+                local slug_re="${REPO_SLUG//./\\.}"
+                local fb_url="" page=""
+                for fb_url in "${fallback_urls[@]}"; do
+                    page="$(curl -fsSL ${api_opts} "$fb_url" 2>/dev/null || true)"
+                    if [[ -n "$page" ]]; then
+                        tag="$(grep -oE "/${slug_re}/releases/tag/[vV]?[0-9][0-9A-Za-z._-]*" <<<"$page" | head -1 \
+                            | sed -E 's#^.*/releases/tag/##' || true)"
+                        if [[ -n "$tag" ]]; then
+                            break
+                        fi
+                    fi
+                done
+            fi
+
+            [[ -n "$tag" ]] || die "无法获取最新 Release 版本（已尝试 GitHub API 与回退源），请检查网络或使用 --version vX.Y.Z 跳过版本查询"
             ver="${tag#v}"
             ver="${ver#V}"
         else
@@ -1506,15 +1547,19 @@ BACKUPEOF
         fi
 
         sudo -u "$APP_USER" mkdir -p "$BACKUP_DIR"
+        info "→ 正在执行升级前数据库备份（数据量较大时耗时较长，可传 --skip-backup 跳过）..."
+        heartbeat_start "升级前数据库备份 (pg_dump)"
         if ! (
             export PGPASSWORD="$db_pass"
             with_timeout "$CMD_TIMEOUT" "pg_dump" bash -o pipefail -c \
                 'pg_dump -h 127.0.0.1 -U "$1" -d "$2" -Fc | sudo -u "$3" bash -c "umask 077; set -o noclobber; cat > \"\$1\"" _ "$4"' \
                 _ "$DB_ROLE" "$DB_NAME" "$APP_USER" "$BACKUP_FILE"
         ); then
+            heartbeat_stop
             sudo -u "$APP_USER" rm -f "$BACKUP_FILE" 2>/dev/null || true
             die "数据库备份失败，中止升级"
         fi
+        heartbeat_stop
         sudo -u "$APP_USER" test -s "$BACKUP_FILE" \
             || { sudo -u "$APP_USER" rm -f "$BACKUP_FILE" 2>/dev/null || true; die "备份文件为空: ${BACKUP_FILE}"; }
         sudo -u "$APP_USER" chmod 600 "$BACKUP_FILE"
@@ -1724,6 +1769,10 @@ BACKUPEOF
     ensure_base_cli
     TARGET_ARCH="$(detect_arch)"
     EFFECTIVE_MODE="$(detect_mode)"
+    info "Inspect 安装/升级器启动（模式: ${EFFECTIVE_MODE}，架构: ${TARGET_ARCH}，请求版本: ${REQUESTED_VERSION}）"
+    if [[ "$REQUESTED_VERSION" == "latest" ]]; then
+        info "→ 正在查询最新 Release 版本（可通过 --version vX.Y.Z 跳过查询）..."
+    fi
     TARGET_VERSION="$(resolve_release_version "$REQUESTED_VERSION")"
 
     case "$EFFECTIVE_MODE" in

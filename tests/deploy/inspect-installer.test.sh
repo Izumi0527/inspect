@@ -205,6 +205,122 @@ EOF
     else
         ng "resolve_release_version 解析异常" "rc=$rc out=$out"
     fi
+
+    # 10b. resolve_release_version API 失败时回退 GH_PROXY 并保证 stdout 仅输出纯净版本号
+    probe="$(mktemp)"
+    err_file="$(mktemp)"
+    {
+        cat <<'EOF'
+REPO_SLUG="Izumi0527/inspect"
+CURL_RETRY_OPTS=""
+CURL_API_OPTS="--connect-timeout 10 --max-time 25"
+GH_PROXY="https://ghfast.top/"
+warn() { echo "WARN:$*"; }
+die() { echo "DIE:$*"; exit 99; }
+curl() {
+    local last="${!#}"
+    if [[ "$last" == *"api.github.com"* ]]; then
+        return 1
+    fi
+    if [[ "$last" == "https://ghfast.top/https://github.com/Izumi0527/inspect/releases/latest" ]]; then
+        printf '<html><body><a href="/Izumi0527/inspect/releases/tag/v2.6.0">v2.6.0</a></body></html>\n'
+        return 0
+    fi
+    return 1
+}
+EOF
+        printf '%s\n%s\n%s\n' "$TV_SRC" "$VV_SRC" "$RRV_SRC"
+        printf 'resolve_release_version latest\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>"$err_file")"; rc=$?
+    err_out="$(cat "$err_file")"
+    rm -f "$probe" "$err_file"
+    if [[ $rc -eq 0 ]] && [[ "$out" == "2.6.0" ]] && grep -q 'WARN:' <<<"$err_out"; then
+        ok "resolve_release_version API 失败时自动回退 GH_PROXY 解析且 stdout 仅输出纯净版本号"
+    else
+        ng "resolve_release_version GH_PROXY 回退或 stdout 纯净度异常" "rc=$rc out=[$out] err=[$err_out]"
+    fi
+
+    # 10c. resolve_release_version API 与镜像均失败时清晰 die 并提示 --version
+    probe="$(mktemp)"
+    {
+        cat <<'EOF'
+REPO_SLUG="Izumi0527/inspect"
+CURL_RETRY_OPTS=""
+CURL_API_OPTS="--connect-timeout 10 --max-time 25"
+GH_PROXY="https://ghfast.top/"
+warn() { echo "WARN:$*"; }
+die() { echo "DIE:$*"; exit 99; }
+curl() { return 1; }
+EOF
+        printf '%s\n%s\n%s\n' "$TV_SRC" "$VV_SRC" "$RRV_SRC"
+        printf 'resolve_release_version latest\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 99 ]] && grep -q 'DIE:' <<<"$out" && grep -q -- '--version' <<<"$out"; then
+        ok "resolve_release_version 在 API 与镜像均失败时清晰 die 并提示 --version"
+    else
+        ng "resolve_release_version 全源失败提示异常" "rc=$rc out=$out"
+    fi
+
+    # 10d. 真实 color/error/die 下经 $(resolve_release_version) 失败时，错误提示必须输出到 stderr 而非被 $(...) 吞没
+    COLOR_SRC="$(extract_fn color)"
+    ERROR_SRC="$(grep -E '^    error\(\)' "$TARGET" | head -1)"
+    DIE_SRC="$(extract_fn die)"
+    probe="$(mktemp)"
+    err_file="$(mktemp)"
+    {
+        cat <<'EOF'
+set -Eeuo pipefail
+REPO_SLUG="Izumi0527/inspect"
+CURL_RETRY_OPTS=""
+CURL_API_OPTS="--connect-timeout 10 --max-time 25"
+GH_PROXY="https://ghfast.top/"
+warn() { color "33" "⚠️  $*"; }
+curl() { return 1; }
+EOF
+        printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$COLOR_SRC" "$ERROR_SRC" "$DIE_SRC" "$TV_SRC" "$VV_SRC" "$RRV_SRC"
+        printf 'TARGET_VERSION="$(resolve_release_version latest)"\n'
+        printf 'echo "UNREACHABLE:$TARGET_VERSION"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>"$err_file")"; rc=$?
+    err_out="$(cat "$err_file")"
+    rm -f "$probe" "$err_file"
+    if [[ $rc -ne 0 ]] && grep -q -- '--version' <<<"$err_out" && ! grep -q 'UNREACHABLE' <<<"$out"; then
+        ok "resolve_release_version 在 \$(...) 捕获下失败时，真实 error/die 提示输出到 stderr"
+    else
+        ng "resolve_release_version 真实 error/die 在 \$(...) 下未输出到 stderr" "rc=$rc out=[$out] err=[$err_out]"
+    fi
+
+    # 10e. 网页 HTML 同时含无关仓库 /other/repo/releases/tag/v9.9.9 与目标仓库 V1.1.37 时精确提取 1.1.37
+    probe="$(mktemp)"
+    {
+        cat <<'EOF'
+REPO_SLUG="Izumi0527/inspect"
+CURL_RETRY_OPTS=""
+CURL_API_OPTS="--connect-timeout 10 --max-time 25"
+GH_PROXY="https://ghfast.top/"
+warn() { echo "WARN:$*" >&2; }
+die() { echo "DIE:$*" >&2; exit 99; }
+curl() {
+    local last="${!#}"
+    if [[ "$last" == *"api.github.com"* ]]; then
+        return 1
+    fi
+    printf '<html><body><a href="/other/repo/releases/tag/v9.9.9">other</a><a href="/Izumi0527/inspect/releases/tag/V1.1.37">V1.1.37</a></body></html>\n'
+}
+EOF
+        printf '%s\n%s\n%s\n' "$TV_SRC" "$VV_SRC" "$RRV_SRC"
+        printf 'resolve_release_version latest\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>/dev/null)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && [[ "$out" == "1.1.37" ]]; then
+        ok "resolve_release_version 网页回退精确锚定 REPO_SLUG 且兼容大写 V"
+    else
+        ng "resolve_release_version 网页回退仓库锚定或大写 V 兼容异常" "rc=$rc out=[$out]"
+    fi
 fi
 
 printf '\n\033[36mRelease 下载校验、软链切换、回滚与清理\033[0m\n'
@@ -608,6 +724,28 @@ grep -qE '^\s*dateext\s*$' "$TARGET" \
     && grep -qE '^\s*dateformat -%Y%m%d_%H%M%S\s*$' "$TARGET" \
     && ok "logrotate 模板已启用 dateext 与 dateformat -%Y%m%d_%H%M%S" \
     || ng "logrotate 模板缺少 dateext 或 dateformat -%Y%m%d_%H%M%S"
+
+grep -qE 'CURL_RETRY_OPTS=.*--speed-limit.*--speed-time' "$TARGET" \
+    && grep -q 'CURL_API_OPTS=' "$TARGET" \
+    && ok "CURL_RETRY_OPTS 已配置低速熔断（--speed-limit / --speed-time）且已定义 CURL_API_OPTS" \
+    || ng "CURL_RETRY_OPTS 缺少低速熔断或未定义 CURL_API_OPTS"
+
+FF_SRC="$(extract_fn fetch_file)"
+BBU_SRC="$(extract_fn backup_before_upgrade)"
+if grep -q 'heartbeat_start' <<<"$FF_SRC" && grep -q 'heartbeat_stop' <<<"$FF_SRC" \
+    && grep -q 'heartbeat_start' <<<"$BBU_SRC" && grep -q 'heartbeat_stop' <<<"$BBU_SRC"; then
+    ok "fetch_file 与 backup_before_upgrade 已启用 heartbeat_start / heartbeat_stop"
+else
+    ng "fetch_file 或 backup_before_upgrade 缺少 heartbeat_start / heartbeat_stop"
+fi
+
+info_line="$(grep -n 'Inspect 安装/升级器启动' "$TARGET" | head -1 | cut -d: -f1)"
+resolve_call_line="$(grep -n 'TARGET_VERSION="$(resolve_release_version' "$TARGET" | head -1 | cut -d: -f1)"
+if [[ -n "$info_line" && -n "$resolve_call_line" && "$info_line" -lt "$resolve_call_line" ]]; then
+    ok "main() 在调用 resolve_release_version 前已输出启动提示"
+else
+    ng "main() 未在 resolve_release_version 前输出启动提示" "info_line=${info_line:-none} resolve_call_line=${resolve_call_line:-none}"
+fi
 
 printf '\n'
 if [[ "$FAIL" -gt 0 ]]; then
