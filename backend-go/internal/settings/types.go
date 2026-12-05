@@ -371,11 +371,24 @@ type MemoryMetrics struct {
 	Usage float64 `json:"usage"`
 }
 
+type DiskPartitionMetrics struct {
+	Mountpoint string  `json:"mountpoint"`
+	Device     string  `json:"device"`
+	FSType     string  `json:"fsType"`
+	Role       string  `json:"role"`  // "system" | "data"
+	Label      string  `json:"label"` // "系统盘" | "数据盘"
+	Total      int64   `json:"total"`
+	Used       int64   `json:"used"`
+	Free       int64   `json:"free"`
+	Usage      float64 `json:"usage"`
+}
+
 type DiskMetrics struct {
-	Total int64   `json:"total"`
-	Used  int64   `json:"used"`
-	Free  int64   `json:"free"`
-	Usage float64 `json:"usage"`
+	Total      int64                  `json:"total"`
+	Used       int64                  `json:"used"`
+	Free       int64                  `json:"free"`
+	Usage      float64                `json:"usage"`
+	Partitions []DiskPartitionMetrics `json:"partitions,omitempty"`
 }
 
 type NetworkMetrics struct {

@@ -7,11 +7,11 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '../shared/EmptyState'
 import { formatUptime } from './uptime'
+import { DiskStorageCard } from './DiskStorageCard'
 import { useSettingsTabCapabilities } from '@/features/settings/hooks/useSettingsTabCapabilities'
 import {
   Activity,
   Cpu,
-  HardDrive,
   MemoryStick,
   Network,
   Server,
@@ -23,10 +23,10 @@ import {
 
 // 格式化文件大小
 function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B'
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
   const k = 1024
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  const i = Math.max(0, Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1))
   return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`
 }
 
@@ -160,7 +160,7 @@ export function MonitoringDashboard() {
       )}
 
       {/* 资源监控卡片 */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {/* CPU */}
         <Card className="p-4">
           <div className="flex items-center gap-2 mb-4">
@@ -224,39 +224,10 @@ export function MonitoringDashboard() {
             </div>
           </div>
         </Card>
-
-        {/* 磁盘 */}
-        <Card className="p-4">
-          <div className="flex items-center gap-2 mb-4">
-            <HardDrive className="w-5 h-5 text-purple-600" />
-            <h3 className="font-semibold">磁盘</h3>
-          </div>
-          <div className="space-y-3">
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-sm text-muted-foreground">使用率</span>
-                <span className="text-2xl font-bold text-purple-600">
-                  {metrics.disk.usage.toFixed(1)}%
-                </span>
-              </div>
-              <ProgressBar
-                value={metrics.disk.usage}
-                className={
-                  metrics.disk.usage > 80
-                    ? 'bg-red-600'
-                    : metrics.disk.usage > 60
-                      ? 'bg-yellow-500'
-                      : 'bg-purple-600'
-                }
-              />
-            </div>
-            <div className="text-sm text-muted-foreground">
-              <p>已用: {formatBytes(metrics.disk.used)}</p>
-              <p>总计: {formatBytes(metrics.disk.total)}</p>
-            </div>
-          </div>
-        </Card>
       </div>
+
+      {/* 磁盘存储 */}
+      <DiskStorageCard disk={metrics.disk} formatBytes={formatBytes} />
 
       {/* 网络流量 */}
       <Card className="p-4">

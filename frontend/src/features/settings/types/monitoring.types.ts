@@ -1,3 +1,16 @@
+// 磁盘分区指标
+export interface DiskPartitionMetrics {
+  mountpoint: string
+  device: string
+  fsType: string
+  role: 'system' | 'data'
+  label: string
+  total: number
+  used: number
+  free: number
+  usage: number
+}
+
 // 系统资源指标
 export interface SystemMetrics {
   cpu: {
@@ -16,6 +29,7 @@ export interface SystemMetrics {
     used: number // 已使用空间（字节）
     free: number // 空闲空间（字节）
     usage: number // 磁盘使用率 0-100
+    partitions?: DiskPartitionMetrics[] // 各挂载分区明细（可选，兼容旧接口）
   }
   network: {
     bytesReceived: number // 接收字节数

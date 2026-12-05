@@ -306,21 +306,210 @@ func TestLatestMetrics_EnsureTimescaleCompressionAndRetention(t *testing.T) {
 		}
 	})
 
-	t.Run("hypertables apply 7d compression and 90d retention idempotently", func(t *testing.T) {
+	t.Run("new hypertables configure compression, chunk interval, and policies", func(t *testing.T) {
 		db, mock, cleanup := newMonitoringGormDBWithSQLMock(t)
 		defer cleanup()
 
-		for _, tbl := range []string{"device_metrics", "interface_metrics"} {
-			mock.ExpectQuery(`SELECT COUNT\(\*\) FROM timescaledb_information\.hypertables`).
-				WithArgs(tbl).
-				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-			mock.ExpectExec(fmt.Sprintf(`(?is)ALTER TABLE %s SET \(timescaledb\.compress`, tbl)).
-				WillReturnResult(sqlmock.NewResult(0, 0))
-			mock.ExpectExec(fmt.Sprintf(`(?is)SELECT add_compression_policy\('%s', INTERVAL '7 days', if_not_exists => TRUE\)`, tbl)).
-				WillReturnResult(sqlmock.NewResult(0, 0))
-			mock.ExpectExec(fmt.Sprintf(`(?is)SELECT add_retention_policy\('%s', INTERVAL '90 days', if_not_exists => TRUE\)`, tbl)).
-				WillReturnResult(sqlmock.NewResult(0, 0))
+		// device_metrics: compression_enabled=false, no existing policies -> 7d/90d
+		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM timescaledb_information\.hypertables`).
+			WithArgs("device_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT COALESCE\(bool_or\(compression_enabled\), FALSE\) FROM timescaledb_information\.hypertables`).
+			WithArgs("device_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"enabled"}).AddRow(false))
+		mock.ExpectExec(`(?is)ALTER TABLE device_metrics SET \(timescaledb\.compress, timescaledb\.compress_segmentby = 'device_id,metric_name'`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectQuery(`SELECT config->>'compress_after' FROM timescaledb_information\.jobs`).
+			WithArgs("device_metrics", "policy_compression").
+			WillReturnRows(sqlmock.NewRows([]string{"compress_after"}))
+		mock.ExpectExec(`(?is)SELECT add_compression_policy\('device_metrics', INTERVAL '7 days', if_not_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectQuery(`SELECT config->>'drop_after' FROM timescaledb_information\.jobs`).
+			WithArgs("device_metrics", "policy_retention").
+			WillReturnRows(sqlmock.NewRows([]string{"drop_after"}))
+		mock.ExpectExec(`(?is)SELECT add_retention_policy\('device_metrics', INTERVAL '90 days', if_not_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+
+		// interface_metrics: compression_enabled=false, no existing policies -> 1d chunk, 1d/30d
+		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM timescaledb_information\.hypertables`).
+			WithArgs("interface_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT COALESCE\(bool_or\(compression_enabled\), FALSE\) FROM timescaledb_information\.hypertables`).
+			WithArgs("interface_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"enabled"}).AddRow(false))
+		mock.ExpectExec(`(?is)ALTER TABLE interface_metrics SET \(timescaledb\.compress, timescaledb\.compress_segmentby = 'device_id,interface_name,metric_name'`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`(?is)SELECT set_chunk_time_interval\('interface_metrics', INTERVAL '1 day'\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectQuery(`SELECT config->>'compress_after' FROM timescaledb_information\.jobs`).
+			WithArgs("interface_metrics", "policy_compression").
+			WillReturnRows(sqlmock.NewRows([]string{"compress_after"}))
+		mock.ExpectExec(`(?is)SELECT add_compression_policy\('interface_metrics', INTERVAL '1 day', if_not_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectQuery(`SELECT config->>'drop_after' FROM timescaledb_information\.jobs`).
+			WithArgs("interface_metrics", "policy_retention").
+			WillReturnRows(sqlmock.NewRows([]string{"drop_after"}))
+		mock.ExpectExec(`(?is)SELECT add_retention_policy\('interface_metrics', INTERVAL '30 days', if_not_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+
+		err := appdb.EnsureTimescaleCompressionAndRetention(db, config.Config{TimescaleEnabled: true})
+		if err != nil {
+			t.Fatalf("EnsureTimescaleCompressionAndRetention() error = %v", err)
 		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("existing compressed hypertables upgrade legacy policies without ALTER TABLE", func(t *testing.T) {
+		db, mock, cleanup := newMonitoringGormDBWithSQLMock(t)
+		defer cleanup()
+
+		// device_metrics: already compressed and policies match -> no ALTER, no remove/add
+		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM timescaledb_information\.hypertables`).
+			WithArgs("device_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT COALESCE\(bool_or\(compression_enabled\), FALSE\) FROM timescaledb_information\.hypertables`).
+			WithArgs("device_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"enabled"}).AddRow(true))
+		mock.ExpectQuery(`SELECT config->>'compress_after' FROM timescaledb_information\.jobs`).
+			WithArgs("device_metrics", "policy_compression").
+			WillReturnRows(sqlmock.NewRows([]string{"compress_after"}).AddRow("7 days"))
+		mock.ExpectQuery(`SELECT config->>'drop_after' FROM timescaledb_information\.jobs`).
+			WithArgs("device_metrics", "policy_retention").
+			WillReturnRows(sqlmock.NewRows([]string{"drop_after"}).AddRow("90 days"))
+
+		// interface_metrics: already compressed, legacy policies (7 days / 90 days) -> no ALTER, set_chunk_time_interval + tx(remove/add)
+		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM timescaledb_information\.hypertables`).
+			WithArgs("interface_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT COALESCE\(bool_or\(compression_enabled\), FALSE\) FROM timescaledb_information\.hypertables`).
+			WithArgs("interface_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"enabled"}).AddRow(true))
+		mock.ExpectExec(`(?is)SELECT set_chunk_time_interval\('interface_metrics', INTERVAL '1 day'\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectQuery(`SELECT config->>'compress_after' FROM timescaledb_information\.jobs`).
+			WithArgs("interface_metrics", "policy_compression").
+			WillReturnRows(sqlmock.NewRows([]string{"compress_after"}).AddRow("7 days"))
+		mock.ExpectBegin()
+		mock.ExpectExec(`(?is)SELECT remove_compression_policy\('interface_metrics', if_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`(?is)SELECT add_compression_policy\('interface_metrics', INTERVAL '1 day', if_not_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectCommit()
+		mock.ExpectQuery(`SELECT config->>'drop_after' FROM timescaledb_information\.jobs`).
+			WithArgs("interface_metrics", "policy_retention").
+			WillReturnRows(sqlmock.NewRows([]string{"drop_after"}).AddRow("90 days"))
+		mock.ExpectBegin()
+		mock.ExpectExec(`(?is)SELECT remove_retention_policy\('interface_metrics', if_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`(?is)SELECT add_retention_policy\('interface_metrics', INTERVAL '30 days', if_not_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectCommit()
+
+		err := appdb.EnsureTimescaleCompressionAndRetention(db, config.Config{TimescaleEnabled: true})
+		if err != nil {
+			t.Fatalf("EnsureTimescaleCompressionAndRetention() error = %v", err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("subsequent startup skips ALTER TABLE and policy reset when policies match", func(t *testing.T) {
+		db, mock, cleanup := newMonitoringGormDBWithSQLMock(t)
+		defer cleanup()
+
+		// device_metrics: already compressed and policies match
+		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM timescaledb_information\.hypertables`).
+			WithArgs("device_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT COALESCE\(bool_or\(compression_enabled\), FALSE\) FROM timescaledb_information\.hypertables`).
+			WithArgs("device_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"enabled"}).AddRow(true))
+		mock.ExpectQuery(`SELECT config->>'compress_after' FROM timescaledb_information\.jobs`).
+			WithArgs("device_metrics", "policy_compression").
+			WillReturnRows(sqlmock.NewRows([]string{"compress_after"}).AddRow("7 days"))
+		mock.ExpectQuery(`SELECT config->>'drop_after' FROM timescaledb_information\.jobs`).
+			WithArgs("device_metrics", "policy_retention").
+			WillReturnRows(sqlmock.NewRows([]string{"drop_after"}).AddRow("90 days"))
+
+		// interface_metrics: already compressed and policies match (24:00:00 == 1 day) -> only idempotent set_chunk_time_interval
+		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM timescaledb_information\.hypertables`).
+			WithArgs("interface_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT COALESCE\(bool_or\(compression_enabled\), FALSE\) FROM timescaledb_information\.hypertables`).
+			WithArgs("interface_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"enabled"}).AddRow(true))
+		mock.ExpectExec(`(?is)SELECT set_chunk_time_interval\('interface_metrics', INTERVAL '1 day'\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectQuery(`SELECT config->>'compress_after' FROM timescaledb_information\.jobs`).
+			WithArgs("interface_metrics", "policy_compression").
+			WillReturnRows(sqlmock.NewRows([]string{"compress_after"}).AddRow("24:00:00"))
+		mock.ExpectQuery(`SELECT config->>'drop_after' FROM timescaledb_information\.jobs`).
+			WithArgs("interface_metrics", "policy_retention").
+			WillReturnRows(sqlmock.NewRows([]string{"drop_after"}).AddRow("30 days"))
+
+		err := appdb.EnsureTimescaleCompressionAndRetention(db, config.Config{TimescaleEnabled: true})
+		if err != nil {
+			t.Fatalf("EnsureTimescaleCompressionAndRetention() error = %v", err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("null, empty, or invalid policy config values rebuild smoothly without crashing", func(t *testing.T) {
+		db, mock, cleanup := newMonitoringGormDBWithSQLMock(t)
+		defer cleanup()
+
+		// device_metrics: NULL and empty string config values -> safely rebuild in transaction
+		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM timescaledb_information\.hypertables`).
+			WithArgs("device_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT COALESCE\(bool_or\(compression_enabled\), FALSE\) FROM timescaledb_information\.hypertables`).
+			WithArgs("device_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"enabled"}).AddRow(true))
+		mock.ExpectQuery(`SELECT config->>'compress_after' FROM timescaledb_information\.jobs`).
+			WithArgs("device_metrics", "policy_compression").
+			WillReturnRows(sqlmock.NewRows([]string{"compress_after"}).AddRow(nil))
+		mock.ExpectBegin()
+		mock.ExpectExec(`(?is)SELECT remove_compression_policy\('device_metrics', if_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`(?is)SELECT add_compression_policy\('device_metrics', INTERVAL '7 days', if_not_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectCommit()
+		mock.ExpectQuery(`SELECT config->>'drop_after' FROM timescaledb_information\.jobs`).
+			WithArgs("device_metrics", "policy_retention").
+			WillReturnRows(sqlmock.NewRows([]string{"drop_after"}).AddRow(""))
+		mock.ExpectBegin()
+		mock.ExpectExec(`(?is)SELECT remove_retention_policy\('device_metrics', if_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`(?is)SELECT add_retention_policy\('device_metrics', INTERVAL '90 days', if_not_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectCommit()
+
+		// interface_metrics: invalid interval string -> safely rebuild in transaction
+		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM timescaledb_information\.hypertables`).
+			WithArgs("interface_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT COALESCE\(bool_or\(compression_enabled\), FALSE\) FROM timescaledb_information\.hypertables`).
+			WithArgs("interface_metrics").
+			WillReturnRows(sqlmock.NewRows([]string{"enabled"}).AddRow(true))
+		mock.ExpectExec(`(?is)SELECT set_chunk_time_interval\('interface_metrics', INTERVAL '1 day'\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectQuery(`SELECT config->>'compress_after' FROM timescaledb_information\.jobs`).
+			WithArgs("interface_metrics", "policy_compression").
+			WillReturnRows(sqlmock.NewRows([]string{"compress_after"}).AddRow("not-an-interval"))
+		mock.ExpectBegin()
+		mock.ExpectExec(`(?is)SELECT remove_compression_policy\('interface_metrics', if_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`(?is)SELECT add_compression_policy\('interface_metrics', INTERVAL '1 day', if_not_exists => TRUE\)`).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectCommit()
+		mock.ExpectQuery(`SELECT config->>'drop_after' FROM timescaledb_information\.jobs`).
+			WithArgs("interface_metrics", "policy_retention").
+			WillReturnRows(sqlmock.NewRows([]string{"drop_after"}).AddRow("30 days"))
 
 		err := appdb.EnsureTimescaleCompressionAndRetention(db, config.Config{TimescaleEnabled: true})
 		if err != nil {

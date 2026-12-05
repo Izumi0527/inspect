@@ -131,17 +131,7 @@ func (s *Service) collectMetrics(ctx context.Context) (MonitoringMetrics, error)
 		memUsage = memStat.UsedPercent
 	}
 
-	diskPath := rootPath()
-	diskTotal := int64(0)
-	diskUsed := int64(0)
-	diskFree := int64(0)
-	diskUsage := 0.0
-	if diskStat, err := disk.UsageWithContext(ctx, diskPath); err == nil {
-		diskTotal = int64(diskStat.Total)
-		diskUsed = int64(diskStat.Used)
-		diskFree = int64(diskStat.Free)
-		diskUsage = diskStat.UsedPercent
-	}
+	diskMetrics := collectDiskMetrics(ctx)
 
 	netBytesRecv := uint64(0)
 	netBytesSent := uint64(0)
@@ -167,12 +157,7 @@ func (s *Service) collectMetrics(ctx context.Context) (MonitoringMetrics, error)
 			Free:  memFree,
 			Usage: roundFloat(memUsage, 1),
 		},
-		Disk: DiskMetrics{
-			Total: diskTotal,
-			Used:  diskUsed,
-			Free:  diskFree,
-			Usage: roundFloat(diskUsage, 1),
-		},
+		Disk: diskMetrics,
 		Network: NetworkMetrics{
 			BytesReceived:   netBytesRecv,
 			BytesSent:       netBytesSent,

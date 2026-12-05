@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -375,7 +376,24 @@ func execSQL(db *gorm.DB, sql string) error {
 	return db.Exec(sql).Error
 }
 
-// EnsureTimescaleCompressionAndRetention 为 TimescaleDB hypertable 幂等开启 7 天列压缩与 90 天保留策略。
+type timescalePolicyTarget struct {
+	table          string
+	segmentBy      string
+	chunkInterval  string
+	compressAfter  string
+	retentionAfter string
+}
+
+type timescalePolicySpec struct {
+	table      string
+	procName   string
+	configKey  string
+	addFunc    string
+	removeFunc string
+	interval   string
+}
+
+// EnsureTimescaleCompressionAndRetention 为 TimescaleDB hypertable 幂等配置列压缩、分块间隔与保留策略。
 // 非 TimescaleDB（普通 PostgreSQL 或 SQLite）优雅跳过，绝不抛错污染事务。
 func EnsureTimescaleCompressionAndRetention(db *gorm.DB, cfg config.Config) error {
 	if db == nil || !cfg.TimescaleEnabled {
@@ -385,40 +403,176 @@ func EnsureTimescaleCompressionAndRetention(db *gorm.DB, cfg config.Config) erro
 		return nil
 	}
 
-	targets := []struct {
-		table     string
-		segmentBy string
-	}{
-		{table: "device_metrics", segmentBy: "device_id,metric_name"},
-		{table: "interface_metrics", segmentBy: "device_id,metric_name"},
+	targets := []timescalePolicyTarget{
+		{
+			table:          "device_metrics",
+			segmentBy:      "device_id,metric_name",
+			chunkInterval:  "",
+			compressAfter:  "7 days",
+			retentionAfter: "90 days",
+		},
+		{
+			table:          "interface_metrics",
+			segmentBy:      "device_id,interface_name,metric_name",
+			chunkInterval:  "1 day",
+			compressAfter:  "1 day",
+			retentionAfter: "30 days",
+		},
 	}
 
 	for _, target := range targets {
-		if !isHypertable(db, target.table) {
-			continue
-		}
-		alterSQL := fmt.Sprintf(
-			`ALTER TABLE %s SET (timescaledb.compress, timescaledb.compress_segmentby = %s, timescaledb.compress_orderby = 'collected_at DESC');`,
-			target.table, quoteSQLLiteral(target.segmentBy),
-		)
-		if err := execSQL(db, alterSQL); err != nil {
-			return fmt.Errorf("enable compression for %s failed: %w", target.table, err)
-		}
-		compressSQL := fmt.Sprintf(
-			`SELECT add_compression_policy(%s, INTERVAL '7 days', if_not_exists => TRUE);`,
-			quoteSQLLiteral(target.table),
-		)
-		if err := execSQL(db, compressSQL); err != nil {
-			return fmt.Errorf("add compression policy for %s failed: %w", target.table, err)
-		}
-		retentionSQL := fmt.Sprintf(
-			`SELECT add_retention_policy(%s, INTERVAL '90 days', if_not_exists => TRUE);`,
-			quoteSQLLiteral(target.table),
-		)
-		if err := execSQL(db, retentionSQL); err != nil {
-			return fmt.Errorf("add retention policy for %s failed: %w", target.table, err)
+		if err := ensureTargetTimescalePolicies(db, target); err != nil {
+			return err
 		}
 	}
-
 	return nil
+}
+
+func ensureTargetTimescalePolicies(db *gorm.DB, target timescalePolicyTarget) error {
+	if !isHypertable(db, target.table) {
+		return nil
+	}
+	if err := ensureHypertableCompression(db, target.table, target.segmentBy); err != nil {
+		return err
+	}
+	if target.chunkInterval != "" {
+		if err := ensureChunkTimeInterval(db, target.table, target.chunkInterval); err != nil {
+			return err
+		}
+	}
+	if err := reconcileTimescalePolicy(db, timescalePolicySpec{
+		table:      target.table,
+		procName:   "policy_compression",
+		configKey:  "compress_after",
+		addFunc:    "add_compression_policy",
+		removeFunc: "remove_compression_policy",
+		interval:   target.compressAfter,
+	}); err != nil {
+		return err
+	}
+	return reconcileTimescalePolicy(db, timescalePolicySpec{
+		table:      target.table,
+		procName:   "policy_retention",
+		configKey:  "drop_after",
+		addFunc:    "add_retention_policy",
+		removeFunc: "remove_retention_policy",
+		interval:   target.retentionAfter,
+	})
+}
+
+func isHypertableCompressionEnabled(db *gorm.DB, table string) (bool, error) {
+	var enabled bool
+	query := `SELECT COALESCE(bool_or(compression_enabled), FALSE) FROM timescaledb_information.hypertables WHERE hypertable_schema = current_schema() AND hypertable_name = ?`
+	if err := db.Raw(query, table).Scan(&enabled).Error; err != nil {
+		return false, fmt.Errorf("check compression_enabled for %s failed: %w", table, err)
+	}
+	return enabled, nil
+}
+
+func ensureHypertableCompression(db *gorm.DB, table string, segmentBy string) error {
+	enabled, err := isHypertableCompressionEnabled(db, table)
+	if err != nil {
+		return err
+	}
+	if enabled {
+		return nil
+	}
+	alterSQL := fmt.Sprintf(
+		`ALTER TABLE %s SET (timescaledb.compress, timescaledb.compress_segmentby = %s, timescaledb.compress_orderby = 'collected_at DESC');`,
+		table, quoteSQLLiteral(segmentBy),
+	)
+	if err := execSQL(db, alterSQL); err != nil {
+		return fmt.Errorf("enable compression for %s failed: %w", table, err)
+	}
+	return nil
+}
+
+func ensureChunkTimeInterval(db *gorm.DB, table string, chunkInterval string) error {
+	stmt := fmt.Sprintf(
+		`SELECT set_chunk_time_interval(%s, INTERVAL %s);`,
+		quoteSQLLiteral(table), quoteSQLLiteral(chunkInterval),
+	)
+	if err := execSQL(db, stmt); err != nil {
+		return fmt.Errorf("set chunk_time_interval for %s failed: %w", table, err)
+	}
+	return nil
+}
+
+func checkTimescalePolicyMatch(db *gorm.DB, spec timescalePolicySpec) (bool, bool, error) {
+	query := fmt.Sprintf(
+		`SELECT config->>%s FROM timescaledb_information.jobs WHERE hypertable_schema = current_schema() AND hypertable_name = ? AND proc_name = ? LIMIT 1`,
+		quoteSQLLiteral(spec.configKey),
+	)
+	rows, err := db.Raw(query, spec.table, spec.procName).Rows()
+	if err != nil {
+		return false, false, fmt.Errorf("check %s for %s failed: %w", spec.procName, spec.table, err)
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		return false, false, rows.Err()
+	}
+	var raw sql.NullString
+	if err := rows.Scan(&raw); err != nil {
+		return false, false, fmt.Errorf("scan %s for %s failed: %w", spec.procName, spec.table, err)
+	}
+	return true, raw.Valid && timescaleIntervalMatches(raw.String, spec.interval), rows.Err()
+}
+
+func timescaleIntervalMatches(raw string, want string) bool {
+	normRaw := normalizeTimescaleInterval(raw)
+	normWant := normalizeTimescaleInterval(want)
+	if normRaw == "" || normWant == "" {
+		return false
+	}
+	return normRaw == normWant
+}
+
+func normalizeTimescaleInterval(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "1 day", "1 days", "24:00:00", "p1d":
+		return "1d"
+	case "7 day", "7 days", "168:00:00", "p7d":
+		return "7d"
+	case "30 day", "30 days", "720:00:00", "p30d":
+		return "30d"
+	case "90 day", "90 days", "2160:00:00", "p90d":
+		return "90d"
+	default:
+		return ""
+	}
+}
+
+func reconcileTimescalePolicy(db *gorm.DB, spec timescalePolicySpec) error {
+	exists, matched, err := checkTimescalePolicyMatch(db, spec)
+	if err != nil {
+		return err
+	}
+	if exists && matched {
+		return nil
+	}
+	addSQL := fmt.Sprintf(
+		`SELECT %s(%s, INTERVAL %s, if_not_exists => TRUE);`,
+		spec.addFunc, quoteSQLLiteral(spec.table), quoteSQLLiteral(spec.interval),
+	)
+	if !exists {
+		if err := execSQL(db, addSQL); err != nil {
+			return fmt.Errorf("%s for %s failed: %w", spec.addFunc, spec.table, err)
+		}
+		return nil
+	}
+	removeSQL := fmt.Sprintf(
+		`SELECT %s(%s, if_exists => TRUE);`,
+		spec.removeFunc, quoteSQLLiteral(spec.table),
+	)
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := execSQL(tx, removeSQL); err != nil {
+			return fmt.Errorf("%s for %s failed: %w", spec.removeFunc, spec.table, err)
+		}
+		if err := execSQL(tx, addSQL); err != nil {
+			return fmt.Errorf("%s for %s failed: %w", spec.addFunc, spec.table, err)
+		}
+		return nil
+	})
 }

@@ -318,6 +318,36 @@ func TestQianxinNSG_IdentityAndSerialFallback(t *testing.T) {
 			t.Fatalf("SerialNumber = %v, want ENTITYSN998877", metrics.SerialNumber)
 		}
 	})
+
+	t.Run("ENTITY-MIB 与私有硬件型号/软件版本均返回 NoSuchObject 时从 sysDescr 兜底填充", func(t *testing.T) {
+		entModelOID := registry.Common.System.EntPhysicalModelName.OID
+		entVerOID := registry.Common.System.EntPhysicalSoftwareRev.OID
+		entSNOID := registry.Common.System.EntPhysicalSerialNum.OID
+		client := &fakeCollectorSNMPClient{
+			bulkWalkPackets: map[string][]gosnmp.SnmpPDU{
+				entModelOID: {{Name: entModelOID + ".1", Type: gosnmp.NoSuchObject, Value: nil}},
+				entVerOID:   {{Name: entVerOID + ".1", Type: gosnmp.NoSuchObject, Value: nil}},
+				entSNOID:    {{Name: entSNOID + ".1", Type: gosnmp.NoSuchObject, Value: nil}},
+			},
+			getPackets: map[string]*gosnmp.SnmpPacket{
+				modelOID:   {Variables: []gosnmp.SnmpPDU{{Name: modelOID, Type: gosnmp.NoSuchObject, Value: nil}}},
+				versionOID: {Variables: []gosnmp.SnmpPDU{{Name: versionOID, Type: gosnmp.NoSuchObject, Value: nil}}},
+				serialOID:  {Variables: []gosnmp.SnmpPDU{{Name: serialOID, Type: gosnmp.NoSuchObject, Value: nil}}},
+			},
+		}
+		metrics := &devices.SNMPMetrics{}
+		catalog := newEntityCatalog(client, registry)
+		collectDeviceIdentityWithDeviceContext(
+			collector, client, metrics, registry,
+			"qianxin", "NSG7500 Version:V3.6.6.0(-6.1.14.168375)", true, ".1.3.6.1.4.1.32328.6.1", true, catalog,
+		)
+		if metrics.Model == nil || *metrics.Model != "NSG7500" {
+			t.Fatalf("Model = %v, want NSG7500", metrics.Model)
+		}
+		if metrics.FirmwareVersion == nil || *metrics.FirmwareVersion != "V3.6.6.0" {
+			t.Fatalf("FirmwareVersion = %v, want V3.6.6.0", metrics.FirmwareVersion)
+		}
+	})
 }
 
 func TestQianxinNSG_Components_FanAndPowerState(t *testing.T) {

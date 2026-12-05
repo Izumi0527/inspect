@@ -133,6 +133,7 @@ CREATE INDEX IF NOT EXISTS idx_interface_metrics_device_iface_metric_time
 -- 转换为时序表
 SELECT ensure_timescale_compatible_uniques('interface_metrics', 'collected_at');
 SELECT create_hypertable('interface_metrics', 'collected_at', if_not_exists => TRUE);
+SELECT set_chunk_time_interval('interface_metrics', INTERVAL '1 day');
 
 -- 创建设备接口当前状态表 (device_interfaces)
 -- 记录每设备每接口的当前快照（速率/字节计数/up 状态），由指标采集 UPSERT/UPDATE 维护。
@@ -277,6 +278,8 @@ ALTER TABLE IF EXISTS user_activity_logs
 DO $$
 DECLARE
     tbl TEXT;
+    compress_interval INTERVAL;
+    retention_interval INTERVAL;
 BEGIN
     FOREACH tbl IN ARRAY ARRAY[
         'device_metrics',
@@ -286,30 +289,38 @@ BEGIN
         'user_activity_logs'
     ]
     LOOP
+        IF tbl = 'interface_metrics' THEN
+            compress_interval := INTERVAL '1 day';
+            retention_interval := INTERVAL '30 days';
+        ELSE
+            compress_interval := INTERVAL '7 days';
+            retention_interval := INTERVAL '90 days';
+        END IF;
+
         IF EXISTS (
             SELECT 1
             FROM information_schema.tables
             WHERE table_schema = 'public'
               AND table_name = tbl
         ) THEN
-            -- 添加压缩策略 (7天后压缩)
+            -- 添加压缩策略
             IF NOT EXISTS (
                 SELECT 1
                 FROM timescaledb_information.jobs
                 WHERE hypertable_name = tbl
                   AND proc_name = 'policy_compression'
             ) THEN
-                PERFORM add_compression_policy(tbl, INTERVAL '7 days');
+                PERFORM add_compression_policy(tbl, compress_interval);
             END IF;
 
-            -- 添加保留策略 (90天后删除)
+            -- 添加保留策略
             IF NOT EXISTS (
                 SELECT 1
                 FROM timescaledb_information.jobs
                 WHERE hypertable_name = tbl
                   AND proc_name = 'policy_retention'
             ) THEN
-                PERFORM add_retention_policy(tbl, INTERVAL '90 days');
+                PERFORM add_retention_policy(tbl, retention_interval);
             END IF;
         END IF;
     END LOOP;

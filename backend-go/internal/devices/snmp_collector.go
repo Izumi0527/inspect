@@ -525,7 +525,7 @@ func (c *SNMPCollector) collectMetricsWithClient(
 	}
 
 	if c.logger != nil {
-		c.logger.Info("SNMP metrics collection completed",
+		c.logger.Debug("SNMP metrics collection completed",
 			zap.String("ip", ipAddress),
 			zap.Float64("duration_ms", metrics.CollectionTime),
 			zap.Bool("has_cpu", metrics.CPUUsage != nil),
@@ -1415,7 +1415,8 @@ func collectLegacyIfSpeed(target snmpClient, interfaces map[int]*InterfaceMetric
 var (
 	sysDescrModelVersionRe = regexp.MustCompile(`\((?:(?i:CloudEngine|Quidway|FutureMatrix)\s+)?([A-Za-z][A-Za-z0-9][A-Za-z0-9\-_/.]{1,40})\s+(V\d+R\d+[A-Za-z0-9]*)\)`)
 	sysDescrVRPVersionRe   = regexp.MustCompile(`\b(V\d+R\d+[A-Za-z0-9]*)\b`)
-	sysDescrVersionRe      = regexp.MustCompile(`(?i)\bversion\s+([A-Za-z0-9][A-Za-z0-9._-]{0,30})`)
+	sysDescrVersionRe      = regexp.MustCompile(`(?i)\bversion(?:\s*[:：=]\s*|\s+)([A-Za-z0-9][A-Za-z0-9._-]{0,30})`)
+	sysDescrNSGModelRe     = regexp.MustCompile(`(?:^(?:(?i:legendsec|qianxin|secgate)\s+)?|(?:^|\s)(?i:legendsec|qianxin|secgate)\s+)(NSG[-_]?\d{3,5}[A-Za-z0-9-]*)\b`)
 	huaweiV600PlatformRe   = regexp.MustCompile(`(?i)\bV600(?:R\d+[A-Za-z0-9]*)?\b`)
 	huaweiV200PlatformRe   = regexp.MustCompile(`(?i)\bV200(?:R\d+[A-Za-z0-9]*)?\b`)
 	huaweiV100PlatformRe   = regexp.MustCompile(`(?i)\bV100(?:R\d+[A-Za-z0-9]*)?\b`)
@@ -1547,13 +1548,13 @@ func extractModelFromSysDescrLine(line string) string {
 	if isHuaweiModelBrandPrefix(candidate) && len(fields) >= 2 {
 		candidate = fields[1]
 	}
-	if len(candidate) < 2 || len(candidate) > 40 {
-		return ""
+	if len(candidate) >= 2 && len(candidate) <= 40 && sysDescrModelLineRe.MatchString(candidate) {
+		return candidate
 	}
-	if !sysDescrModelLineRe.MatchString(candidate) {
-		return ""
+	if m := sysDescrNSGModelRe.FindStringSubmatch(line); len(m) == 2 && len(m[1]) >= 2 && len(m[1]) <= 40 {
+		return m[1]
 	}
-	return candidate
+	return ""
 }
 
 func isHuaweiModelBrandPrefix(token string) bool {

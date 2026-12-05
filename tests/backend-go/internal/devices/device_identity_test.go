@@ -133,6 +133,48 @@ func TestParseDeviceIdentityFromSysDescr(t *testing.T) {
 			wantVersion: "",
 		},
 		{
+			name:        "奇安信 NSG7500 真实生产 sysDescr：冒号版本格式与 NSG 型号提取",
+			sysDescr:    "NSG7500 Version:V3.6.6.0(-6.1.14.168375)",
+			wantModel:   "NSG7500",
+			wantVersion: "V3.6.6.0",
+		},
+		{
+			name:        "奇安信 Legendsec SecGate NSG5000 带空格冒号版本格式",
+			sysDescr:    "Legendsec SecGate NSG5000 Version: V3.6.9",
+			wantModel:   "NSG5000",
+			wantVersion: "V3.6.9",
+		},
+		{
+			name:        "奇安信 NSG-5000-TE 等号版本格式",
+			sysDescr:    "NSG-5000-TE Version=V3.7.1",
+			wantModel:   "NSG-5000-TE",
+			wantVersion: "V3.7.1",
+		},
+		{
+			name:        "反例：含 my-nsg 的 Linux 主机名不误识别为 NSG 型号",
+			sysDescr:    "Linux my-nsg 5.15.0",
+			wantModel:   "",
+			wantVersion: "",
+		},
+		{
+			name:        "反例：NSG 后无 3-5 位数字不误识别为 NSG 型号",
+			sysDescr:    "Cisco NSG-test lab device",
+			wantModel:   "",
+			wantVersion: "",
+		},
+		{
+			name:        "反例：小写 nsg1000 不误识别为 NSG 型号",
+			sysDescr:    "Linux nsg1000 5.15.0",
+			wantModel:   "",
+			wantVersion: "",
+		},
+		{
+			name:        "反例：非行首且无奇安信品牌前缀的 NSG-2024 不误识别",
+			sysDescr:    "Cisco host NSG-2024",
+			wantModel:   "",
+			wantVersion: "",
+		},
+		{
 			name:        "空串返回空",
 			sysDescr:    "   ",
 			wantModel:   "",

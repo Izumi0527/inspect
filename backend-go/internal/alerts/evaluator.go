@@ -280,7 +280,7 @@ func (e *Evaluator) EvaluateAll(ctx context.Context) (created int, resolved int,
 				for k, v := range dm.Metrics {
 					summaryParts = append(summaryParts, fmt.Sprintf("%s=%.2f", k, v))
 				}
-				e.logger.Info("device metrics summary (no alerts triggered)",
+				e.logger.Debug("device metrics summary (no alerts triggered)",
 					zap.Int("device_id", dm.DeviceID),
 					zap.String("device", dm.DeviceName),
 					zap.Strings("metrics", summaryParts))

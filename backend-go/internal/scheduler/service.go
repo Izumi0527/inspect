@@ -965,7 +965,7 @@ func (s *Service) collectDeviceMetricsWithStates(
 			writeReq := monitoring.BuildSNMPDeviceMetricsRequest(device.ID, metrics)
 
 			if s.logger != nil {
-				s.logger.Info("writing device metrics",
+				s.logger.Debug("writing device metrics",
 					zap.Int("device_id", device.ID),
 					zap.Int("metrics_count", len(writeReq.Metrics)),
 					zap.Int("interfaces_count", len(writeReq.Interfaces)))
@@ -1005,7 +1005,7 @@ func (s *Service) collectDeviceMetricsWithStates(
 			mu.Unlock()
 
 			if s.logger != nil {
-				s.logger.Info("device metrics written successfully",
+				s.logger.Debug("device metrics written successfully",
 					zap.Int("device_id", device.ID),
 					zap.Int("device_metrics", result.DeviceMetrics),
 					zap.Int("interface_metrics", result.InterfaceMetrics),
