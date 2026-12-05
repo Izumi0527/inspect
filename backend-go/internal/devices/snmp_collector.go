@@ -355,10 +355,13 @@ func (c *SNMPCollector) collectMetricsWithClient(
 		CollectedAt: time.Now().UTC(),
 	}
 
-	// 1. 采集系统运行时间
+	// 1. 采集系统运行时间（奇安信提前采集设备名称，避免后续扩展阶段超时丢失）
 	c.collectUptime(client, metrics, registry)
 	if c.logger != nil && metrics.Uptime != nil {
 		c.logger.Debug("collected uptime", zap.Int64("uptime", *metrics.Uptime))
+	}
+	if effectiveVendor == "qianxin" {
+		collectQianxinSystemName(qianxinCollectCtx{client: client, metrics: metrics, registry: registry, diag: diag})
 	}
 
 	// 2. 采集 CPU 与内存使用率
@@ -402,6 +405,9 @@ func (c *SNMPCollector) collectMetricsWithClient(
 			name: "host_storage",
 			run: func() {
 				c.collectHostStorage(client, metrics, registry)
+				if len(metrics.Disks) == 0 && effectiveVendor == "qianxin" {
+					collectQianxinDiskStorage(qianxinCollectCtx{client: client, metrics: metrics, registry: registry, diag: diag})
+				}
 				if c.logger != nil && len(metrics.Disks) > 0 {
 					c.logger.Debug("collected disks", zap.Int("count", len(metrics.Disks)))
 				}
@@ -1072,6 +1078,9 @@ func (c *SNMPCollector) collectComponentsWithDeviceContext(
 				sortComponents(metrics.Components)
 			}
 		}
+	}
+	if target != nil && effectiveVendor == "qianxin" && len(metrics.Components) > 0 {
+		enrichQianxinComponentNames(target, metrics.Components, registry)
 	}
 }
 
@@ -3464,8 +3473,11 @@ func (c *SNMPCollector) collectNeighborsWithDeviceContext(
 		})
 	}
 
-	if name := readStringScalar(target, registry.Common.System.SysName.OID); name != "" {
-		metrics.SysName = &name
+	if (metrics.SysName == nil || strings.TrimSpace(*metrics.SysName) == "") &&
+		(registry == nil || registry.ResolveVendorByContext(vendor, sysObjectID, sysDescr) != "qianxin") {
+		if name := readStringScalar(target, registry.Common.System.SysName.OID); name != "" {
+			metrics.SysName = &name
+		}
 	}
 	chassisID := result.LocalChassisID
 	if chassisID == "" {
@@ -3695,6 +3707,8 @@ func evaluateMemoryCandidate(
 		return collectWalkPercentWithOptionalSize(client, candidate, 1)
 	case "walk_percent_auto":
 		return collectWalkPercentValue(client, candidate, true), nil, nil
+	case "walk_percent":
+		return collectWalkPercentValue(client, candidate, false), nil, nil
 	case "walk_percent_with_size_kb":
 		return collectWalkPercentWithSize(client, candidate, 1024)
 	case "walk_percent_with_size_bytes":
@@ -3971,6 +3985,9 @@ func collectOpticalTransceiversFromCatalogWithDiagnostics(
 // 华为与 H3C 的条目 ID 都含 fan / power 字样，用关键词匹配比逐厂商枚举更耐改名。
 func componentKindFromCatalogID(id string) string {
 	normalized := normalizeCollectorToken(id)
+	if strings.HasSuffix(normalized, "_desc") || strings.HasSuffix(normalized, "_name") {
+		return ""
+	}
 	switch {
 	case strings.Contains(normalized, "fan"):
 		return "fan"
@@ -4322,14 +4339,17 @@ func collectSinglePercent(client snmpClient, oids []string) *float64 {
 
 func collectPercentFromParts(client snmpClient, oids []string) *float64 {
 	values := extractPacketNumbers(client, oids)
-	if len(values) < 3 {
+	if len(values) < 3 || values[0] < 0 || values[1] < 0 || values[2] < 0 {
 		return nil
 	}
 	total := values[0] + values[1] + values[2]
-	if total <= 0 {
+	if total <= 0 || math.IsInf(total, 0) {
 		return nil
 	}
 	usage := ((values[0] + values[1]) / total) * 100
+	if math.IsNaN(usage) || math.IsInf(usage, 0) || usage < 0 || usage > 100 {
+		return nil
+	}
 	return &usage
 }
 
@@ -4508,7 +4528,8 @@ func collectGetPercentWithSize(
 
 func collectGetUsedFreeBytes(client snmpClient, oids []string) (*float64, *int64, *int64) {
 	values := extractPacketNumbers(client, oids)
-	if len(values) < 2 || values[0] < 0 || values[1] < 0 {
+	const maxHalfInt64 = float64(math.MaxInt64 / 2)
+	if len(values) < 2 || values[0] < 0 || values[1] < 0 || values[0] > maxHalfInt64 || values[1] > maxHalfInt64 {
 		return nil, nil, nil
 	}
 	used := int64(values[0])
@@ -4630,7 +4651,8 @@ func hostReclaimableMemory(client snmpClient, oids []string, indexes ...string) 
 
 func collectGetTotalAvailKB(client snmpClient, oids []string) (*float64, *int64, *int64) {
 	values := extractPacketNumbers(client, oids)
-	if len(values) < 2 || values[0] <= 0 || values[1] < 0 {
+	const maxKB = float64(math.MaxInt64 / 1024)
+	if len(values) < 2 || values[0] <= 0 || values[1] < 0 || values[0] > maxKB || values[1] > maxKB {
 		return nil, nil, nil
 	}
 	total := int64(values[0]) * 1024
@@ -4707,9 +4729,9 @@ func indexWalkInt64BySuffix(items []gosnmp.SnmpPDU, baseOID string) map[string]i
 
 func parseNSGPowerStateString(raw string) (int64, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "ok", "normal", "up", "on", "online", "good", "active", "1", "正常":
+	case "ok", "normal", "up", "on", "online", "good", "active", "working", "running", "healthy", "1", "正常":
 		return 1, true
-	case "fault", "fail", "failed", "error", "down", "off", "offline", "abnormal", "0", "异常", "故障":
+	case "fault", "fail", "failed", "error", "down", "off", "offline", "abnormal", "alarm", "bad", "0", "异常", "故障":
 		return 2, true
 	default:
 		return 0, false
@@ -4879,6 +4901,8 @@ func numericPDUValue(variable gosnmp.SnmpPDU) (float64, bool) {
 	switch variable.Type {
 	case gosnmp.Integer, gosnmp.Gauge32, gosnmp.Counter32, gosnmp.Counter64, gosnmp.TimeTicks, gosnmp.Uinteger32:
 		return float64(gosnmp.ToBigInt(variable.Value).Int64()), true
+	case gosnmp.OctetString:
+		return parseNumericSNMPString(variable.Value)
 	default:
 		return 0, false
 	}

@@ -658,6 +658,19 @@
         "strategy": "get_percent"
       },
       {
+        "id": "qianxin_nsg_memory_level_usage",
+        "vendors": [
+          "qianxin"
+        ],
+        "method": "bulkwalk",
+        "oids": [
+          "1.3.6.1.4.1.32328.6.1.10.3.5.1.3"
+        ],
+        "strategy": "walk_percent",
+        "aggregate": "avg_all",
+        "description": "奇安信 NSG 分层内存使用率表均值兜底（SecGateNSG-MIB::memoryLevelUsage）"
+      },
+      {
         "id": "host_resources_storage",
         "vendors": [
           "*"
@@ -1392,6 +1405,30 @@
           "method": "get",
           "value_type": "string",
           "description": "设备软件版本"
+        },
+        {
+          "id": "qianxin_nsg_system_date",
+          "name": "systemDate",
+          "oid": "1.3.6.1.4.1.32328.6.1.1.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "设备当前系统时间"
+        },
+        {
+          "id": "qianxin_nsg_device_name",
+          "name": "deviceName",
+          "oid": "1.3.6.1.4.1.32328.6.1.3.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "网关设备名称"
+        },
+        {
+          "id": "qianxin_nsg_system_is_vsys",
+          "name": "systemIsvsys",
+          "oid": "1.3.6.1.4.1.32328.6.1.9.0",
+          "method": "get",
+          "value_type": "integer",
+          "description": "设备虚拟系统（vsys）模式标识"
         }
       ],
       "environment": [
@@ -1420,6 +1457,83 @@
           "value_type": "integer",
           "unit": "W",
           "description": "电源当前功率"
+        },
+        {
+          "id": "qianxin_nsg_cpu_number",
+          "name": "cpuNumber",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.1.1.0",
+          "method": "get",
+          "value_type": "integer",
+          "description": "CPU 核心数量"
+        },
+        {
+          "id": "qianxin_nsg_cpu_temp_desc",
+          "name": "cpuTempDesc",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.1.3.1.2",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "CPU 温度传感器描述"
+        },
+        {
+          "id": "qianxin_nsg_cpu_core_desc",
+          "name": "cpuCoreDesc",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.1.4.1.2",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "CPU 核心描述"
+        },
+        {
+          "id": "qianxin_nsg_fan_desc",
+          "name": "fanSpeedDesc",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.5.1.1.2",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "风扇描述"
+        },
+        {
+          "id": "qianxin_nsg_power_name",
+          "name": "powerName",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.6.1.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "电源名称"
+        }
+      ],
+      "memory": [
+        {
+          "id": "qianxin_nsg_swap_capacity",
+          "name": "swapCapacity",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.3.3.0",
+          "method": "get",
+          "value_type": "integer",
+          "unit": "MB",
+          "description": "交换区总容量"
+        },
+        {
+          "id": "qianxin_nsg_swap_usage",
+          "name": "swapPercentUsage",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.3.4.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "unit": "%",
+          "description": "交换区使用率"
+        },
+        {
+          "id": "qianxin_nsg_memory_level_desc",
+          "name": "memoryLevelDesc",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.3.5.1.2",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "分层内存描述"
+        },
+        {
+          "id": "qianxin_nsg_memory_level_usage",
+          "name": "memoryLevelUsage",
+          "oid": "1.3.6.1.4.1.32328.6.1.10.3.5.1.3",
+          "method": "bulkwalk",
+          "value_type": "gauge32",
+          "unit": "%",
+          "description": "分层内存使用率"
         }
       ],
       "disk": [
@@ -1493,6 +1607,308 @@
           "value_type": "gauge32",
           "unit": "%",
           "description": "NAT 端口池使用率"
+        },
+        {
+          "id": "qianxin_nsg_vsys_session_cur",
+          "name": "sessionCur",
+          "oid": "1.3.6.1.4.1.32328.6.2.4.1.0",
+          "method": "get",
+          "value_type": "integer",
+          "description": "当前虚拟系统并发会话数"
+        },
+        {
+          "id": "qianxin_nsg_vsys_session_new",
+          "name": "sessionNew",
+          "oid": "1.3.6.1.4.1.32328.6.2.4.2.0",
+          "method": "get",
+          "value_type": "integer",
+          "description": "当前虚拟系统新建会话数"
+        },
+        {
+          "id": "qianxin_nsg_vsys_session_max",
+          "name": "sessionMax",
+          "oid": "1.3.6.1.4.1.32328.6.2.4.3.0",
+          "method": "get",
+          "value_type": "integer",
+          "description": "当前虚拟系统最大会话数"
+        },
+        {
+          "id": "qianxin_nsg_throughput",
+          "name": "throughput",
+          "oid": "1.3.6.1.4.1.32328.6.2.4.4.0",
+          "method": "get",
+          "value_type": "integer",
+          "unit": "Mbps",
+          "description": "当前虚拟系统吞吐量"
+        },
+        {
+          "id": "qianxin_nsg_vsys_name",
+          "name": "vsysName",
+          "oid": "1.3.6.1.4.1.32328.6.2.4.5.1.2",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "虚拟系统名称"
+        },
+        {
+          "id": "qianxin_nsg_vsys_table_session_cur",
+          "name": "vsysSessionCur",
+          "oid": "1.3.6.1.4.1.32328.6.2.4.5.1.3",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "description": "各虚拟系统并发会话数"
+        },
+        {
+          "id": "qianxin_nsg_vsys_table_session_new",
+          "name": "vsysSessionNew",
+          "oid": "1.3.6.1.4.1.32328.6.2.4.5.1.4",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "description": "各虚拟系统新建会话数"
+        },
+        {
+          "id": "qianxin_nsg_vsys_table_session_max",
+          "name": "vsysSessionMax",
+          "oid": "1.3.6.1.4.1.32328.6.2.4.5.1.5",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "description": "各虚拟系统最大会话数"
+        },
+        {
+          "id": "qianxin_nsg_vsys_table_throughput",
+          "name": "vsysThroughput",
+          "oid": "1.3.6.1.4.1.32328.6.2.4.5.1.6",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "unit": "Mbps",
+          "description": "各虚拟系统吞吐量"
+        }
+      ],
+      "traffic": [
+        {
+          "id": "qianxin_nsg_sys_in_bps",
+          "name": "sysInBps",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.1.0",
+          "method": "get",
+          "value_type": "counter64",
+          "unit": "bps",
+          "description": "整机入方向比特速率"
+        },
+        {
+          "id": "qianxin_nsg_sys_out_bps",
+          "name": "sysOutBps",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.2.0",
+          "method": "get",
+          "value_type": "counter64",
+          "unit": "bps",
+          "description": "整机出方向比特速率"
+        },
+        {
+          "id": "qianxin_nsg_sys_in_pps",
+          "name": "sysInPps",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.3.0",
+          "method": "get",
+          "value_type": "counter64",
+          "unit": "pps",
+          "description": "整机入方向报文速率"
+        },
+        {
+          "id": "qianxin_nsg_sys_out_pps",
+          "name": "sysOutPps",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.4.0",
+          "method": "get",
+          "value_type": "counter64",
+          "unit": "pps",
+          "description": "整机出方向报文速率"
+        },
+        {
+          "id": "qianxin_nsg_sys_in_discards",
+          "name": "sysInDiscards",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.5.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "整机入方向丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_out_discards",
+          "name": "sysOutDiscards",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.6.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "整机出方向丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_in_errors",
+          "name": "sysInErrors",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.7.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "整机入方向错误报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_out_errors",
+          "name": "sysOutErrors",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.8.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "整机出方向错误报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_total_drops",
+          "name": "sysTotalDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.9.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "整机总丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_l2_recv_drops",
+          "name": "sysL2RecvDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.10.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "二层接收丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_l2_trans_drops",
+          "name": "sysL2TransDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.11.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "二层转发丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_ip_head_drops",
+          "name": "sysIpHeadDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.12.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "IP 报文头校验丢弃数"
+        },
+        {
+          "id": "qianxin_nsg_sys_tcp_seq_drops",
+          "name": "sysTcpSeqDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.13.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "TCP 序列号异常丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_icmp_len_check_drops",
+          "name": "sysIcmpLenCheckDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.14.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "ICMP 长度校验异常丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_arp_miss_drops",
+          "name": "sysArpMissDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.15.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "ARP 未命中丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_route_miss_drops",
+          "name": "sysRouteMissDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.16.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "路由表未命中丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_frag_excess_drops",
+          "name": "sysFragExcessDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.17.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "分片超限丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_sess_create_drops",
+          "name": "sysSessCreateDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.18.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "会话创建失败丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_ipmac_bind_drops",
+          "name": "sysIpmacBindDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.19.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "IP-MAC 绑定拒绝丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_sys_blacklist_drops",
+          "name": "sysBlacklistDrops",
+          "oid": "1.3.6.1.4.1.32328.6.2.2.20.0",
+          "method": "get",
+          "value_type": "counter64",
+          "description": "黑名单丢弃报文数"
+        },
+        {
+          "id": "qianxin_nsg_if_desc",
+          "name": "ifDesc",
+          "oid": "1.3.6.1.4.1.32328.6.2.3.1.1.2",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "接口描述"
+        },
+        {
+          "id": "qianxin_nsg_if_in_bps",
+          "name": "ifInBps",
+          "oid": "1.3.6.1.4.1.32328.6.2.3.1.1.3",
+          "method": "bulkwalk",
+          "value_type": "counter64",
+          "unit": "bps",
+          "description": "接口入方向比特速率"
+        },
+        {
+          "id": "qianxin_nsg_if_out_bps",
+          "name": "ifOutBps",
+          "oid": "1.3.6.1.4.1.32328.6.2.3.1.1.4",
+          "method": "bulkwalk",
+          "value_type": "counter64",
+          "unit": "bps",
+          "description": "接口出方向比特速率"
+        },
+        {
+          "id": "qianxin_nsg_if_in_pps",
+          "name": "ifInPps",
+          "oid": "1.3.6.1.4.1.32328.6.2.3.1.1.5",
+          "method": "bulkwalk",
+          "value_type": "counter64",
+          "unit": "pps",
+          "description": "接口入方向报文速率"
+        },
+        {
+          "id": "qianxin_nsg_if_out_pps",
+          "name": "ifOutPps",
+          "oid": "1.3.6.1.4.1.32328.6.2.3.1.1.6",
+          "method": "bulkwalk",
+          "value_type": "counter64",
+          "unit": "pps",
+          "description": "接口出方向报文速率"
+        },
+        {
+          "id": "qianxin_nsg_if_in_percent",
+          "name": "ifInPercent",
+          "oid": "1.3.6.1.4.1.32328.6.2.3.1.1.7",
+          "method": "bulkwalk",
+          "value_type": "gauge32",
+          "unit": "%",
+          "description": "接口入方向带宽利用率"
+        },
+        {
+          "id": "qianxin_nsg_if_out_percent",
+          "name": "ifOutPercent",
+          "oid": "1.3.6.1.4.1.32328.6.2.3.1.1.8",
+          "method": "bulkwalk",
+          "value_type": "gauge32",
+          "unit": "%",
+          "description": "接口出方向带宽利用率"
         }
       ],
       "ha": [
@@ -1519,6 +1935,486 @@
           "method": "bulkwalk",
           "value_type": "string",
           "description": "HA 组转发状态"
+        },
+        {
+          "id": "qianxin_nsg_ha_comm_port",
+          "name": "HACommPort",
+          "oid": "1.3.6.1.4.1.32328.6.11.2.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "HA 心跳通信端口"
+        },
+        {
+          "id": "qianxin_nsg_ha_interface",
+          "name": "HAInterface",
+          "oid": "1.3.6.1.4.1.32328.6.11.3.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "HA 心跳接口"
+        },
+        {
+          "id": "qianxin_nsg_ha_ip",
+          "name": "HAIp",
+          "oid": "1.3.6.1.4.1.32328.6.11.4.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "HA 本端 IP 地址"
+        },
+        {
+          "id": "qianxin_nsg_ha_peer_ip",
+          "name": "HAPeerIP",
+          "oid": "1.3.6.1.4.1.32328.6.11.5.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "HA 对端 IP 地址"
+        },
+        {
+          "id": "qianxin_nsg_ha_sync_config",
+          "name": "HASyncConfig",
+          "oid": "1.3.6.1.4.1.32328.6.11.6.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "HA 配置同步状态"
+        },
+        {
+          "id": "qianxin_nsg_ha_sync_rto",
+          "name": "HASyncRTO",
+          "oid": "1.3.6.1.4.1.32328.6.11.7.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "HA 动态会话同步状态"
+        },
+        {
+          "id": "qianxin_nsg_ha_asymmetric",
+          "name": "HAAsymmetric",
+          "oid": "1.3.6.1.4.1.32328.6.11.8.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "HA 非对称路径模式"
+        },
+        {
+          "id": "qianxin_nsg_ha_group_sync_cfg_state",
+          "name": "HAGroupSyncCfgState",
+          "oid": "1.3.6.1.4.1.32328.6.11.9.1.1.4",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "HA 组配置同步状态"
+        },
+        {
+          "id": "qianxin_nsg_ha_group_sync_rto_state",
+          "name": "HAGroupSyncRtoState",
+          "oid": "1.3.6.1.4.1.32328.6.11.9.1.1.5",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "HA 组动态同步状态"
+        },
+        {
+          "id": "qianxin_nsg_ha_group_pri",
+          "name": "HAGroupPri",
+          "oid": "1.3.6.1.4.1.32328.6.11.9.1.1.6",
+          "method": "bulkwalk",
+          "value_type": "counter32",
+          "description": "HA 组配置优先级"
+        },
+        {
+          "id": "qianxin_nsg_ha_group_current_pri",
+          "name": "HAGroupCurrentPri",
+          "oid": "1.3.6.1.4.1.32328.6.11.9.1.1.7",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "HA 组当前运行优先级"
+        },
+        {
+          "id": "qianxin_nsg_ha_group_adver_interval",
+          "name": "HAGroupAdverInterval",
+          "oid": "1.3.6.1.4.1.32328.6.11.9.1.1.8",
+          "method": "bulkwalk",
+          "value_type": "counter32",
+          "description": "HA 组通告间隔"
+        },
+        {
+          "id": "qianxin_nsg_ha_group_preempt_mode",
+          "name": "HAGroupPreemptMode",
+          "oid": "1.3.6.1.4.1.32328.6.11.9.1.1.9",
+          "method": "bulkwalk",
+          "value_type": "counter32",
+          "description": "HA 组抢占模式"
+        },
+        {
+          "id": "qianxin_nsg_ha_group_preempt_delay",
+          "name": "HAGroupPreemptDelay",
+          "oid": "1.3.6.1.4.1.32328.6.11.9.1.1.10",
+          "method": "bulkwalk",
+          "value_type": "counter32",
+          "description": "HA 组抢占延迟"
+        }
+      ],
+      "security": [
+        {
+          "id": "qianxin_nsg_ad_total_drops",
+          "name": "adTotalDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.1.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "抗 DDoS 防护总丢包数"
+        },
+        {
+          "id": "qianxin_nsg_syn_flood_drops",
+          "name": "synFloodDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.2.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "SYN Flood 防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_icmp_flood_drops",
+          "name": "icmpFloodDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.3.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "ICMP Flood 防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_udp_flood_drops",
+          "name": "udpFloodDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.4.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "UDP Flood 防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_ip_spoof_drops",
+          "name": "ipSpoofDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.5.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "IP 欺骗防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_ip_sweep_drops",
+          "name": "ipSweepDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.6.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "IP 扫描防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_ip_option_drops",
+          "name": "ipOptionDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.7.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "IP Option 防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_ip_frag_drops",
+          "name": "ipFragDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.8.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "IP 分片攻击防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_tracert_drops",
+          "name": "tracertDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.9.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "Tracert 防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_ping_of_death_drops",
+          "name": "pingOfDeathDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.10.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "死亡之 Ping 防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_unreach_drops",
+          "name": "unreachDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.11.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "不可达报文防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_land_drops",
+          "name": "landDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.12.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "Land 攻击防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_smurf_drops",
+          "name": "smurfDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.13.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "Smurf 攻击防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_fraggle_drops",
+          "name": "fraggleDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.14.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "Fraggle 攻击防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_port_scan_drops",
+          "name": "portScanDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.15.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "端口扫描防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_redirect_drops",
+          "name": "redirectDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.16.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "ICMP 重定向防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_winnuke_drops",
+          "name": "winnukeDrops",
+          "oid": "1.3.6.1.4.1.32328.6.6.1.17.0",
+          "method": "get",
+          "value_type": "gauge32",
+          "description": "WinNuke 攻击防护丢包数"
+        },
+        {
+          "id": "qianxin_nsg_sec_rule_name",
+          "name": "secRuleName",
+          "oid": "1.3.6.1.4.1.32328.6.10.1.1.1.2",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "安全策略规则名称"
+        },
+        {
+          "id": "qianxin_nsg_sec_rule_desc",
+          "name": "secRuleDesc",
+          "oid": "1.3.6.1.4.1.32328.6.10.1.1.1.3",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "安全策略规则描述"
+        },
+        {
+          "id": "qianxin_nsg_sec_rule_bps",
+          "name": "secRuleBps",
+          "oid": "1.3.6.1.4.1.32328.6.10.1.1.1.4",
+          "method": "bulkwalk",
+          "value_type": "gauge32",
+          "unit": "bps",
+          "description": "安全策略规则命中比特速率"
+        },
+        {
+          "id": "qianxin_nsg_sec_rule_pps",
+          "name": "secRulePps",
+          "oid": "1.3.6.1.4.1.32328.6.10.1.1.1.5",
+          "method": "bulkwalk",
+          "value_type": "gauge32",
+          "unit": "pps",
+          "description": "安全策略规则命中报文速率"
+        }
+      ],
+      "policy_route": [
+        {
+          "id": "qianxin_nsg_policy_route_name",
+          "name": "policyRouteName",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.2",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "策略路由名称"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_source_zone",
+          "name": "policyRouteSourceZone",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.3",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "策略路由源安全域"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_isp_name",
+          "name": "policyRouteIspName",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.6",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "策略路由引用 ISP 名称"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_active",
+          "name": "policyRouteActive",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.10",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "description": "策略路由启用状态"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_hit_num",
+          "name": "policyRouteHitNum",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.11",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "description": "策略路由命中次数"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_nexthop_1",
+          "name": "policyRouteNexthop1",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.12",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "策略路由第 1 下一跳"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_link_status_1",
+          "name": "policyRouteLinkStatus1",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.14",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "description": "策略路由第 1 下一跳链路探测状态"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_nexthop_2",
+          "name": "policyRouteNexthop2",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.15",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "策略路由第 2 下一跳"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_link_status_2",
+          "name": "policyRouteLinkStatus2",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.17",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "description": "策略路由第 2 下一跳链路探测状态"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_nexthop_3",
+          "name": "policyRouteNexthop3",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.18",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "策略路由第 3 下一跳"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_link_status_3",
+          "name": "policyRouteLinkStatus3",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.20",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "description": "策略路由第 3 下一跳链路探测状态"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_nexthop_4",
+          "name": "policyRouteNexthop4",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.21",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "策略路由第 4 下一跳"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_link_status_4",
+          "name": "policyRouteLinkStatus4",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.23",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "description": "策略路由第 4 下一跳链路探测状态"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_nexthop_5",
+          "name": "policyRouteNexthop5",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.24",
+          "method": "bulkwalk",
+          "value_type": "string",
+          "description": "策略路由第 5 下一跳"
+        },
+        {
+          "id": "qianxin_nsg_policy_route_link_status_5",
+          "name": "policyRouteLinkStatus5",
+          "oid": "1.3.6.1.4.1.32328.6.4.1.1.1.26",
+          "method": "bulkwalk",
+          "value_type": "integer",
+          "description": "策略路由第 5 下一跳链路探测状态"
+        }
+      ],
+      "event": [
+        {
+          "id": "qianxin_nsg_config_event",
+          "name": "configEvent",
+          "oid": "1.3.6.1.4.1.32328.6.1.11.1.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "配置变更事件"
+        },
+        {
+          "id": "qianxin_nsg_system_event",
+          "name": "systemEvent",
+          "oid": "1.3.6.1.4.1.32328.6.1.11.2.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "系统事件"
+        },
+        {
+          "id": "qianxin_nsg_security_event",
+          "name": "securityEvent",
+          "oid": "1.3.6.1.4.1.32328.6.1.11.3.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "安全攻击或病毒事件"
+        },
+        {
+          "id": "qianxin_nsg_av_event",
+          "name": "avEvent",
+          "oid": "1.3.6.1.4.1.32328.6.1.11.4.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "防病毒事件"
+        },
+        {
+          "id": "qianxin_nsg_start_event",
+          "name": "startEvent",
+          "oid": "1.3.6.1.4.1.32328.6.1.11.5.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "设备启动事件"
+        },
+        {
+          "id": "qianxin_nsg_nat_threshold_event",
+          "name": "natThresholdEvent",
+          "oid": "1.3.6.1.4.1.32328.6.1.11.6.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "NAT 阈值事件"
+        },
+        {
+          "id": "qianxin_nsg_property_event",
+          "name": "propertyEvent",
+          "oid": "1.3.6.1.4.1.32328.6.1.11.9.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "资产探测事件"
+        },
+        {
+          "id": "qianxin_nsg_concurrent_event",
+          "name": "concurrentEvent",
+          "oid": "1.3.6.1.4.1.32328.6.1.11.10.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "并发事件"
+        },
+        {
+          "id": "qianxin_nsg_fallhost_event",
+          "name": "fallhostEvent",
+          "oid": "1.3.6.1.4.1.32328.6.1.11.11.0",
+          "method": "get",
+          "value_type": "string",
+          "description": "异常主机下线事件"
         }
       ]
     }

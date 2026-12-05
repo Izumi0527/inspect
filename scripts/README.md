@@ -21,6 +21,7 @@ scripts/
 ├── clean-cache.sh     # 缓存、临时文件、日志和测试产物清理 Bash 版
 ├── inspect-installer.sh # Ubuntu 生产环境一键安装与原地升级器（预编译 Release，单文件自包含）
 ├── uninstall.sh       # Ubuntu 卸载（默认保留数据库与备份，--purge-data 才彻底删除）
+├── disk-inspect.sh    # Ubuntu 生产环境磁盘空间与快速增长只读排查脚本（单文件自包含）
 ├── build-installer.ps1 # 构建 Windows Inno Setup 安装包（PowerShell 版）
 ├── mib/
 │   └── extract-huawei-knowledge.py # 华为 4 类官方 .docx 知识库与兼容告警字典抽取脚本
@@ -32,7 +33,7 @@ scripts/
 
 > Python 后端相关脚本已迁移至 `legacy/scripts/`，仅保留历史参考。
 
-> `inspect-installer.sh`、`uninstall.sh` 是**目标平台专用**脚本，运行于待部署的
+> `inspect-installer.sh`、`uninstall.sh`、`disk-inspect.sh` 是**目标平台专用**脚本，运行于待部署或已部署的
 > Ubuntu 主机而非开发机，因此不提供 `.ps1` 对应版本。详见 [docs/deployment/ubuntu-production.md](../docs/deployment/ubuntu-production.md)。
 
 ## 公共脚本库（scripts/lib/）
