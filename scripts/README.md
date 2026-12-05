@@ -53,8 +53,8 @@ curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/insp
   | sudo bash -s -- --domain inspect.example.com --yes
 
 # 锁定到指定 Release 版本，并挂载独立 PostgreSQL 数据盘
-curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.36/scripts/inspect-installer.sh \
-  | sudo bash -s -- --domain inspect.example.com --version v1.1.36 \
+curl -fsSL https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.37 \
     --pg-data-disk /dev/sdb --yes
 ```
 
