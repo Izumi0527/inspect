@@ -52,16 +52,18 @@ scripts/
 curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
   | sudo bash -s -- --domain inspect.example.com --yes
 
-# 国内镜像加速拉取脚本并锁定到指定 Release 版本，同时挂载独立 PostgreSQL 数据盘（指定 --version 可跳过 GitHub API 查询）
-curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
-  | sudo bash -s -- --domain inspect.example.com --version v1.1.37 \
-    --pg-data-disk /dev/sdb --yes
+# 国内镜像加速拉取脚本并锁定到指定 Release 版本，同时将数据（数据库/备份/报告/日志）挂载到已有数据盘 /data（指定 --version 可跳过 GitHub API 查询）
+curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.38/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.38 \
+    --data-dir /data --yes
 
-# 直连 GitHub 锁定到指定 Release 版本
-curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
-  | sudo bash -s -- --domain inspect.example.com --version v1.1.37 \
+# 如需仅将 PostgreSQL 挂载到独立裸盘，可使用 --pg-data-disk /dev/sdb（与 --data-dir 互斥）
+curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.38/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.38 \
     --pg-data-disk /dev/sdb --yes
 ```
+
+- **数据盘自动探测与 `--data-dir`**：首次安装时若未指定 `--data-dir` 或 `--pg-data-disk`，脚本会自动探测已挂载的独立可写数据盘（优先 `/data`，否则取可用空间最大的非系统分区且 ≥ 10 GB）；若宿主机 `/var/lib/postgresql` 或目标盘 `postgresql` 目录已存在非空数据则安全跳过自动挂载以防遮盖。交互模式默认提示 `[Y/n]` 确认，`--yes` 模式自动启用（将 `/var/lib/postgresql`、`/opt/inspect/backups`、`/opt/inspect/data`、`/opt/inspect/logs` 绑定挂载至该目录并写入 `/etc/fstab`）；如需强制留在系统盘，可显式传入 `--data-dir none`（或 `off`）。
 
 ### 一键原地升级
 
@@ -113,8 +115,9 @@ sudo ./scripts/uninstall.sh --purge-data
 默认卸载、稍后才决定 `--purge-data`。该目录会在残留清单中列出，由人工决定何时 `rm -rf`。
 
 刻意不自动处理的部分：`postgresql` / `redis` / `nginx` / `nodejs` / `go` 等共享软件包不卸载，
-`/etc/fstab` 的 pgdata 挂载项不修改，数据盘不卸载也不格式化——脚本执行完会打印残留清单，
-由人工决策。`--reset-firewall` 用于撤销本项目新增的 ufw 规则（5514/tcp、5514/udp、162/udp；不触碰 22 / 80 / 443）。
+`/etc/fstab` 的 pgdata / `--data-dir` 挂载项不修改，数据盘不卸载也不格式化——脚本执行完会打印残留清单，
+由人工决策。若安装时启用了 `--data-dir` 绑定挂载，卸载前请先确认是否需要保留数据盘中的数据目录。
+`--reset-firewall` 用于撤销本项目新增的 ufw 规则（5514/tcp、5514/udp、162/udp；不触碰 22 / 80 / 443）。
 
 ## Linux 发布产物（GitHub Actions）
 

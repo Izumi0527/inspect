@@ -80,6 +80,7 @@ if [[ $rc -eq 0 ]] \
     && grep -q -- '--mode' <<<"$help_out" \
     && grep -q -- '--keep-releases' <<<"$help_out" \
     && grep -q -- '--keep-backups' <<<"$help_out" \
+    && grep -q -- '--data-dir' <<<"$help_out" \
     && grep -q -- '--skip-backup' <<<"$help_out"; then
     ok "--help 正常输出帮助信息且退出码 0"
 else
@@ -745,6 +746,802 @@ if [[ -n "$info_line" && -n "$resolve_call_line" && "$info_line" -lt "$resolve_c
     ok "main() 在调用 resolve_release_version 前已输出启动提示"
 else
     ng "main() 未在 resolve_release_version 前输出启动提示" "info_line=${info_line:-none} resolve_call_line=${resolve_call_line:-none}"
+fi
+
+printf '\n\033[36m数据盘自动探测与 --data-dir 挂载支持\033[0m\n'
+
+NVDD_SRC="$(extract_fn normalize_and_validate_data_dir)"
+DCDD_SRC="$(extract_fn detect_candidate_data_dir)"
+RIDD_SRC="$(extract_fn resolve_install_data_dir)"
+SDDM_SRC="$(extract_fn setup_data_dir_mounts)"
+CDY_SRC="$(extract_fn confirm_default_yes)"
+WMB_SRC="$(extract_fn write_managed_block)"
+
+if [[ -z "$NVDD_SRC" || -z "$DCDD_SRC" || -z "$RIDD_SRC" || -z "$SDDM_SRC" || -z "$CDY_SRC" || -z "$WMB_SRC" ]]; then
+    ng "未能提取 --data-dir 相关核心函数"
+else
+    # 15a. 直接测试 confirm_default_yes（ASSUME_YES / DRY_RUN / 非 TTY / 关闭输入 EOF）
+    probe="$(mktemp)"
+    {
+        cat <<'EOF'
+error() { echo "ERR:$*" >&2; }
+EOF
+        printf '%s\n' "$CDY_SRC"
+        cat <<'EOF'
+ASSUME_YES=true; DRY_RUN=false
+confirm_default_yes "测试1" </dev/null; echo "YES_RC=$?"
+ASSUME_YES=false; DRY_RUN=true
+confirm_default_yes "测试2" </dev/null; echo "DRY_RC=$?"
+ASSUME_YES=false; DRY_RUN=false
+confirm_default_yes "测试3" </dev/null; echo "NONTTY_RC=$?"
+( exec <&-; confirm_default_yes "测试4" ); echo "EOF_RC=$?"
+EOF
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] \
+        && grep -q 'YES_RC=0' <<<"$out" \
+        && grep -q 'DRY_RC=0' <<<"$out" \
+        && grep -q 'NONTTY_RC=1' <<<"$out" \
+        && grep -q 'EOF_RC=1' <<<"$out"; then
+        ok "confirm_default_yes 在 ASSUME_YES/DRY_RUN 返回 0，非 TTY 与关闭输入 EOF 返回 1"
+    else
+        ng "confirm_default_yes 行为异常" "rc=$rc out=$out"
+    fi
+
+    # 15b. parse_args --data-dir 解析与互斥校验
+    probe="$(mktemp)"
+    {
+        cat <<'EOF'
+DOMAIN=""; REQUESTED_VERSION="latest"; MODE="auto"; GH_PROXY="https://ghfast.top/"
+KEEP_RELEASES="2"; KEEP_BACKUPS="3"; PG_DATA_DISK=""; DATA_DIR_ARG=""; DATA_DIR=""; DATA_DIR_DISABLED=false
+SKIP_FIREWALL=false; SKIP_BACKUP=false; FORCE=false; DRY_RUN=false; ASSUME_YES=false; HELP=false
+die() { echo "DIE:$*"; exit 99; }
+EOF
+        printf '%s\n%s\n%s\n%s\n' "$IPI_SRC" "$VD_SRC" "$NVDD_SRC" "$PA_SRC"
+        printf 'parse_args --data-dir /data/; echo "DD=$DATA_DIR DIS=$DATA_DIR_DISABLED"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q 'DD=/data DIS=false' <<<"$out"; then
+        ok "parse_args 正确解析 --data-dir /data/ 并规范化为 /data"
+    else
+        ng "parse_args 解析 --data-dir 失败" "rc=$rc out=$out"
+    fi
+
+    probe="$(mktemp)"
+    {
+        cat <<'EOF'
+DOMAIN=""; REQUESTED_VERSION="latest"; MODE="auto"; GH_PROXY="https://ghfast.top/"
+KEEP_RELEASES="2"; KEEP_BACKUPS="3"; PG_DATA_DISK=""; DATA_DIR_ARG=""; DATA_DIR=""; DATA_DIR_DISABLED=false
+SKIP_FIREWALL=false; SKIP_BACKUP=false; FORCE=false; DRY_RUN=false; ASSUME_YES=false; HELP=false
+die() { echo "DIE:$*"; exit 99; }
+EOF
+        printf '%s\n%s\n%s\n%s\n' "$IPI_SRC" "$VD_SRC" "$NVDD_SRC" "$PA_SRC"
+        printf 'parse_args --data-dir NONE; echo "DD=[$DATA_DIR] DIS=$DATA_DIR_DISABLED"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q 'DD=\[\] DIS=true' <<<"$out"; then
+        ok "parse_args 正确解析 --data-dir NONE 并设置 DATA_DIR_DISABLED=true"
+    else
+        ng "parse_args 解析 --data-dir NONE 失败" "rc=$rc out=$out"
+    fi
+
+    for bad_dd_args in "--data-dir" "--data-dir /data --pg-data-disk /dev/sdb" "--data-dir /data,rw"; do
+        probe="$(mktemp)"
+        {
+            cat <<'EOF'
+set -Eeuo pipefail
+DOMAIN=""; REQUESTED_VERSION="latest"; MODE="auto"; GH_PROXY="https://ghfast.top/"
+KEEP_RELEASES="2"; KEEP_BACKUPS="3"; PG_DATA_DISK=""; DATA_DIR_ARG=""; DATA_DIR=""; DATA_DIR_DISABLED=false
+SKIP_FIREWALL=false; SKIP_BACKUP=false; FORCE=false; DRY_RUN=false; ASSUME_YES=false; HELP=false
+die() { echo "DIE:$*" >&2; exit 99; }
+EOF
+            printf '%s\n%s\n%s\n%s\n' "$IPI_SRC" "$VD_SRC" "$NVDD_SRC" "$PA_SRC"
+            printf 'parse_args %s\n' "$bad_dd_args"
+        } >"$probe"
+        out="$(bash "$probe" 2>&1)"; rc=$?
+        rm -f "$probe"
+        [[ $rc -eq 99 ]] \
+            && ok "parse_args 拒绝非法 --data-dir 组合: ${bad_dd_args}" \
+            || ng "parse_args 未拒绝非法 --data-dir 组合: ${bad_dd_args}" "rc=$rc out=$out"
+    done
+
+    # 16. normalize_and_validate_data_dir 规范化与安全拦截
+    probe="$(mktemp)"
+    {
+        printf 'die() { echo "DIE:$*"; exit 99; }\n%s\n' "$NVDD_SRC"
+        printf 'echo "N1=$(normalize_and_validate_data_dir /data///)"\n'
+        printf 'echo "N2=$(normalize_and_validate_data_dir /mnt/disk-01/)"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q 'N1=/data' <<<"$out" && grep -q 'N2=/mnt/disk-01' <<<"$out"; then
+        ok "normalize_and_validate_data_dir 正确去除末尾多余斜杠"
+    else
+        ng "normalize_and_validate_data_dir 规范化失败" "rc=$rc out=$out"
+    fi
+
+    for bad_dir in "/" "/data dir" "/data,opt" "/data,rw" "/data#comment" "/data;id" "/data/../etc" "/data/." "/data//sub" "data" "/etc" "/etc/inspect" "/opt" "/opt/inspect" "/opt/inspect/data" "/var/lib/postgresql" "/var/log/x" "/usr/local/data" "/home/data" "/proc/1" "/tmp" "/tmp/evil"; do
+        probe="$(mktemp)"
+        {
+            printf 'die() { echo "DIE:$*"; exit 99; }\n%s\n' "$NVDD_SRC"
+            printf 'normalize_and_validate_data_dir %q\n' "$bad_dir"
+        } >"$probe"
+        out="$(bash "$probe" 2>&1)"; rc=$?
+        rm -f "$probe"
+        [[ $rc -eq 99 ]] \
+            && ok "normalize_and_validate_data_dir 拦截危险路径: ${bad_dir}" \
+            || ng "normalize_and_validate_data_dir 未拦截: ${bad_dir}" "rc=$rc out=$out"
+    done
+
+    # 17. detect_candidate_data_dir 探测逻辑（匹配 findmnt -rn -o TARGET,FSTYPE,SOURCE,OPTIONS）
+    probe="$(mktemp)"
+    {
+        cat <<'EOF'
+findmnt() {
+    if [[ "$*" == *"-o SOURCE /"* ]]; then
+        echo "/dev/sda1"
+        return 0
+    fi
+    cat <<'MNT'
+/ ext4 /dev/sda1 rw,relatime
+/boot/efi ext4 /dev/sda2 rw,relatime
+/var/lib ext4 /dev/sda1[/var/lib] rw,relatime
+/mnt/bind ext4 /dev/sdb1[/sub] rw,relatime
+/mnt/ro ext4 /dev/sdg1 ro,relatime
+/mnt/rootbind ext4 /dev/sda1 rw,relatime
+/mnt/small ext4 /dev/sdc1 rw,relatime
+/mnt/huge xfs /dev/sdd1 rw,relatime
+/data ext4 /dev/sde1 rw,relatime
+MNT
+}
+df() {
+    local target="${@: -1}"
+    case "$target" in
+        /mnt/small) printf 'Avail\n5G\n' ;;
+        /mnt/huge)  printf 'Avail\n500G\n' ;;
+        /data)      printf 'Avail\n80G\n' ;;
+        *)          printf 'Avail\n100G\n' ;;
+    esac
+}
+EOF
+        printf '%s\n' "$DCDD_SRC"
+        printf 'echo "C1=$(detect_candidate_data_dir)"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q 'C1=/data|ext4|80' <<<"$out"; then
+        ok "detect_candidate_data_dir 优先选择 /data"
+    else
+        ng "detect_candidate_data_dir 未优先选择 /data" "rc=$rc out=$out"
+    fi
+
+    probe="$(mktemp)"
+    {
+        cat <<'EOF'
+findmnt() {
+    if [[ "$*" == *"-o SOURCE /"* ]]; then
+        echo "/dev/sda1"
+        return 0
+    fi
+    cat <<'MNT'
+/ ext4 /dev/sda1 rw,relatime
+/opt/inspect ext4 /dev/sdb1 rw,relatime
+/mnt/bind ext4 /dev/sdc1[/sub] rw,relatime
+/data ext4 /dev/sdg1 ro,relatime
+/mnt/rootbind ext4 /dev/sda1 rw,relatime
+/mnt/small ext4 /dev/sdd1 rw,relatime
+/mnt/disk1 ext4 /dev/sde1 rw,relatime
+/mnt/disk2 xfs /dev/sdf1 rw,relatime
+MNT
+}
+df() {
+    local target="${@: -1}"
+    case "$target" in
+        /mnt/small) printf 'Avail\n8G\n' ;;
+        /mnt/disk1) printf 'Avail\n50G\n' ;;
+        /mnt/disk2) printf 'Avail\n200G\n' ;;
+        *)          printf 'Avail\n100G\n' ;;
+    esac
+}
+EOF
+        printf '%s\n' "$DCDD_SRC"
+        printf 'echo "C2=$(detect_candidate_data_dir)"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q 'C2=/mnt/disk2|xfs|200' <<<"$out"; then
+        ok "detect_candidate_data_dir 跳过系统目录/bind/ro/同源根盘与 <10G 分区并选最大 rw 分区"
+    else
+        ng "detect_candidate_data_dir 选最大分区或 ro/同源跳过逻辑异常" "rc=$rc out=$out"
+    fi
+
+    probe="$(mktemp)"
+    {
+        cat <<'EOF'
+findmnt() {
+    if [[ "$*" == *"-o SOURCE /"* ]]; then
+        echo "/dev/sda1"
+        return 0
+    fi
+    printf '/ ext4 /dev/sda1 rw,relatime\n/boot ext4 /dev/sda2 rw,relatime\n/mnt/ro ext4 /dev/sdb1 ro,nosuid\n/mnt/same ext4 /dev/sda1 rw,relatime\n'
+}
+df() { printf 'Avail\n100G\n'; }
+EOF
+        printf '%s\n' "$DCDD_SRC"
+        printf 'echo "C3=[$(detect_candidate_data_dir)]"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q 'C3=\[\]' <<<"$out"; then
+        ok "detect_candidate_data_dir 无可用独立 rw 数据盘时返回空"
+    else
+        ng "detect_candidate_data_dir 无数据盘时未返回空" "rc=$rc out=$out"
+    fi
+
+    # 18. resolve_install_data_dir 决策分支
+    work_dd="$(mktemp -d)"
+    mkdir -p "$work_dd/data_empty" "$work_dd/data_nonempty/postgresql"
+    touch "$work_dd/data_nonempty/postgresql/PG_VERSION"
+
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+DATA_DIR_DISABLED=false; PG_DATA_DISK=""; DATA_DIR=""; DRY_RUN=false; ASSUME_YES=true
+detect_candidate_data_dir() { echo "${work_dd}/data_empty|ext4|120"; }
+findmnt() { return 1; }
+EOF
+        printf '%s\n%s\n' "$NVDD_SRC" "$RIDD_SRC"
+        printf 'resolve_install_data_dir; echo "OUT_YES=$DATA_DIR"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q "OUT_YES=${work_dd}/data_empty" <<<"$out"; then
+        ok "resolve_install_data_dir 在 --yes 模式下自动启用探测到的数据盘"
+    else
+        ng "resolve_install_data_dir --yes 自动启用异常" "rc=$rc out=$out"
+    fi
+
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+DATA_DIR_DISABLED=false; PG_DATA_DISK=""; DATA_DIR=""; DRY_RUN=false; ASSUME_YES=false
+detect_candidate_data_dir() { echo "${work_dd}/data_nonempty|ext4|120"; }
+findmnt() { return 1; }
+EOF
+        printf '%s\n%s\n' "$NVDD_SRC" "$RIDD_SRC"
+        printf 'resolve_install_data_dir; echo "OUT_PG=[$DATA_DIR]"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q 'OUT_PG=\[\]' <<<"$out" && grep -q '已存在非空数据' <<<"$out"; then
+        ok "resolve_install_data_dir 在存在非空 postgresql 目录时安全跳过自动挂载"
+    else
+        ng "resolve_install_data_dir 非空 postgresql 安全跳过异常" "rc=$rc out=$out"
+    fi
+
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+DATA_DIR_DISABLED=false; PG_DATA_DISK=""; DATA_DIR=""; DRY_RUN=false; ASSUME_YES=false
+detect_candidate_data_dir() { echo "${work_dd}/data_empty|ext4|120"; }
+findmnt() { return 1; }
+confirm_default_yes() { return 0; }
+EOF
+        printf '%s\n%s\n' "$NVDD_SRC" "$RIDD_SRC"
+        printf 'resolve_install_data_dir; echo "OUT_Y=$DATA_DIR"\n'
+        printf 'DATA_DIR=""; confirm_default_yes() { return 1; }\n'
+        printf 'resolve_install_data_dir; echo "OUT_N=[$DATA_DIR]"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q "OUT_Y=${work_dd}/data_empty" <<<"$out" && grep -q 'OUT_N=\[\]' <<<"$out"; then
+        ok "resolve_install_data_dir 交互确认 [Y/n] 接受与拒绝分支均正确"
+    else
+        ng "resolve_install_data_dir 交互确认分支异常" "rc=$rc out=$out"
+    fi
+
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+DATA_DIR_DISABLED=true; PG_DATA_DISK=""; DATA_DIR=""; DRY_RUN=false; ASSUME_YES=false
+EOF
+        printf '%s\n%s\n' "$NVDD_SRC" "$RIDD_SRC"
+        printf 'resolve_install_data_dir; echo "OUT_DIS=[$DATA_DIR]"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q 'OUT_DIS=\[\]' <<<"$out" && grep -q -- '--data-dir none' <<<"$out"; then
+        ok "resolve_install_data_dir 在 --data-dir none 时保持系统盘"
+    else
+        ng "resolve_install_data_dir --data-dir none 分支异常" "rc=$rc out=$out"
+    fi
+
+    # 18b. 显式 --data-dir 分支（不存在目录 die、符号链接指向 /opt/inspect 拦截、合法符号链接回写规范路径、根分区警告）
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+DATA_DIR_DISABLED=false; PG_DATA_DISK=""; DATA_DIR="${work_dd}/not_exist_dir"; DRY_RUN=false; ASSUME_YES=true
+EOF
+        printf '%s\n%s\n' "$NVDD_SRC" "$RIDD_SRC"
+        printf 'resolve_install_data_dir\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 99 ]] && grep -q '数据盘目录不存在' <<<"$out"; then
+        ok "resolve_install_data_dir 在显式 --data-dir 目录不存在时 die 阻断"
+    else
+        ng "resolve_install_data_dir 不存在目录未阻断" "rc=$rc out=$out"
+    fi
+
+    mkdir -p "${work_dd}/real_data" "${work_dd}/bad_link_dir"
+    ln -s "${work_dd}/real_data" "${work_dd}/link_valid"
+    ln -s "/tmp" "${work_dd}/link_sys"
+    real_data_canon="$(readlink -f "${work_dd}/real_data")"
+
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+set -Eeuo pipefail
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+die()  { echo "DIE:\$*" >&2; exit 99; }
+DATA_DIR_DISABLED=false; PG_DATA_DISK=""; DATA_DIR="${work_dd}/link_sys"; DRY_RUN=false; ASSUME_YES=true
+EOF
+        printf '%s\n%s\n' "$NVDD_SRC" "$RIDD_SRC"
+        printf 'resolve_install_data_dir\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 99 ]] && grep -q '不允许指向系统目录' <<<"$out"; then
+        ok "resolve_install_data_dir 拦截指向系统目录(/tmp)的符号链接"
+    else
+        ng "resolve_install_data_dir 未拦截指向系统目录(/tmp)的符号链接" "rc=$rc out=$out"
+    fi
+
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+findmnt() { echo "/"; }
+DATA_DIR_DISABLED=false; PG_DATA_DISK=""; DATA_DIR="${work_dd}/link_valid"; DRY_RUN=false; ASSUME_YES=true
+EOF
+        printf '%s\n' "${NVDD_SRC/normalize_and_validate_data_dir/real_nvdd}"
+        cat <<EOF
+normalize_and_validate_data_dir() {
+    if [[ "\$1" == "${work_dd}"* ]]; then printf '%s\n' "\$1"; else real_nvdd "\$1"; fi
+}
+EOF
+        printf '%s\n' "$RIDD_SRC"
+        printf 'resolve_install_data_dir; echo "OUT_CANON=$DATA_DIR"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q "OUT_CANON=${real_data_canon}" <<<"$out" && grep -q '当前位于根分区 / 上' <<<"$out"; then
+        ok "resolve_install_data_dir 将合法符号链接回写为规范路径并在位于根分区时告警"
+    else
+        ng "resolve_install_data_dir 符号链接规范化或根分区告警异常" "rc=$rc out=$out"
+    fi
+
+    # 18c. 自动探测遇到宿主机 /var/lib/postgresql 非空时安全跳过
+    mkdir -p "${work_dd}/host_pg"
+    touch "${work_dd}/host_pg/PG_VERSION"
+    RIDD_HOST_PG="${RIDD_SRC//\/var\/lib\/postgresql/${work_dd}/host_pg}"
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+DATA_DIR_DISABLED=false; PG_DATA_DISK=""; DATA_DIR=""; DRY_RUN=false; ASSUME_YES=true
+detect_candidate_data_dir() { echo "${work_dd}/data_empty|ext4|120"; }
+findmnt() { return 1; }
+EOF
+        printf '%s\n%s\n' "$NVDD_SRC" "$RIDD_HOST_PG"
+        printf 'resolve_install_data_dir; echo "OUT_HOST_PG=[$DATA_DIR]"\n'
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && grep -q 'OUT_HOST_PG=\[\]' <<<"$out" && grep -q '已存在非空数据' <<<"$out"; then
+        ok "resolve_install_data_dir 在宿主机 /var/lib/postgresql 非空时安全跳过自动挂载"
+    else
+        ng "resolve_install_data_dir 宿主机非空 postgresql 跳过异常" "rc=$rc out=$out"
+    fi
+
+    # 19. setup_data_dir_mounts（dry-run、部分已挂载重入、其他源跳过、失败逆序 umount+还原 fstab、符号链接拦截）
+    NVDD_TEST_STUB='normalize_and_validate_data_dir() { printf "%s\n" "$1"; }'
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+success() { echo "OK:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+run() { echo "RUN:\$*"; }
+APP_ROOT="${work_dd}/app"
+APP_DATA="${work_dd}/app/data"
+APP_LOGS="${work_dd}/app/logs"
+DATA_DIR="${work_dd}/data_empty"
+DRY_RUN=true
+findmnt() { return 1; }
+EOF
+        printf '%s\n%s\n%s\n' "$NVDD_TEST_STUB" "$WMB_SRC" "$SDDM_SRC"
+        printf 'setup_data_dir_mounts %q\n' "${work_dd}/fstab_dry"
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] && [[ ! -e "${work_dd}/fstab_dry" ]] && grep -q '写入受管配置块 INSPECT_DATA_DIR' <<<"$out" && grep -q 'RUN:mount --bind' <<<"$out"; then
+        ok "setup_data_dir_mounts 在 --dry-run 下不修改 fstab 且预演 mount --bind"
+    else
+        ng "setup_data_dir_mounts --dry-run 行为异常" "rc=$rc out=$out"
+    fi
+
+    # 19b. 部分已挂载重入（2 个已挂载来自 DATA_DIR，2 个未挂载）-> 保留全部 4 条持久化记录
+    printf '# original fstab\nUUID=1111 / ext4 defaults 0 1\n' >"${work_dd}/fstab_ok"
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+success() { echo "OK:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+run() { "\$@"; }
+APP_ROOT="${work_dd}/app"
+APP_DATA="${work_dd}/app/data"
+APP_LOGS="${work_dd}/app/logs"
+DATA_DIR="${work_dd}/data_empty"
+DRY_RUN=false
+MOUNTED_LIST="${work_dd}/mounted_partial"
+: >"\$MOUNTED_LIST"
+findmnt() {
+    local target="\${@: -1}"
+    if [[ "\$*" == *"-o TARGET --target"* ]]; then
+        echo "${work_dd}/data_empty"
+        return 0
+    fi
+    if [[ "\$*" == *"-o SOURCE --target"* ]]; then
+        echo "/dev/sdb1"
+        return 0
+    fi
+    case "\$target" in
+        /var/lib/postgresql)
+            echo "${work_dd}/data_empty/postgresql"
+            return 0
+            ;;
+        "${work_dd}/app/backups")
+            echo "/dev/sdb1[/inspect-backups]"
+            return 0
+            ;;
+        *)
+            grep -F "|\${target}" "\$MOUNTED_LIST" | tail -1 | cut -d'|' -f1
+            ;;
+    esac
+}
+mount() {
+    if [[ "\$1" == "--bind" ]]; then
+        echo "\$2|\$3" >>"\$MOUNTED_LIST"
+        return 0
+    fi
+    return 1
+}
+mkdir() {
+    local args=()
+    for a in "\$@"; do
+        if [[ "\$a" == "/var/lib/postgresql" ]]; then
+            args+=("${work_dd}/pg_dst")
+        else
+            args+=("\$a")
+        fi
+    done
+    command mkdir "\${args[@]}"
+}
+EOF
+        printf '%s\n%s\n%s\n' "$NVDD_TEST_STUB" "$WMB_SRC" "$SDDM_SRC"
+        printf 'setup_data_dir_mounts %q\n' "${work_dd}/fstab_ok"
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] \
+        && grep -q '/var/lib/postgresql 已挂载至 .*保留持久化配置' <<<"$out" \
+        && grep -q '^# ===== BEGIN INSPECT_DATA_DIR =====$' "${work_dd}/fstab_ok" \
+        && ! grep -qE '^[[:space:]]+.*bind,x-systemd\.requires-mounts-for=' "${work_dd}/fstab_ok" \
+        && [[ "$(grep -c 'bind,x-systemd\.requires-mounts-for=' "${work_dd}/fstab_ok")" -eq 4 ]] \
+        && [[ "$(wc -l <"${work_dd}/mounted_partial" | tr -d ' ')" -eq 2 ]]; then
+        ok "setup_data_dir_mounts 部分已挂载重入仅补挂剩余 2 项并保留全部 4 条 fstab 记录"
+    else
+        ng "setup_data_dir_mounts 部分已挂载重入异常" "rc=$rc out=$out fstab=$(cat "${work_dd}/fstab_ok")"
+    fi
+
+    # 19c. 已挂载其他存储源时跳过且不覆盖也不写冲突 fstab 行
+    printf '# original fstab\nUUID=3333 / ext4 defaults 0 1\n' >"${work_dd}/fstab_other"
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+success() { echo "OK:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+run() { "\$@"; }
+APP_ROOT="${work_dd}/app_other"
+APP_DATA="${work_dd}/app_other/data"
+APP_LOGS="${work_dd}/app_other/logs"
+DATA_DIR="${work_dd}/data_empty"
+DRY_RUN=false
+MOUNTED_LIST="${work_dd}/mounted_other"
+: >"\$MOUNTED_LIST"
+findmnt() {
+    local target="\${@: -1}"
+    if [[ "\$*" == *"-o TARGET --target"* || "\$*" == *"-o SOURCE --target"* ]]; then
+        return 1
+    fi
+    if [[ "\$target" == "/var/lib/postgresql" ]]; then
+        echo "/dev/nvme0n1p1"
+        return 0
+    fi
+    grep -F "|\${target}" "\$MOUNTED_LIST" | tail -1 | cut -d'|' -f1
+}
+mount() {
+    if [[ "\$1" == "--bind" ]]; then
+        echo "\$2|\$3" >>"\$MOUNTED_LIST"
+        return 0
+    fi
+    return 1
+}
+mkdir() {
+    local args=()
+    for a in "\$@"; do
+        if [[ "\$a" == "/var/lib/postgresql" ]]; then
+            args+=("${work_dd}/pg_dst_other")
+        else
+            args+=("\$a")
+        fi
+    done
+    command mkdir "\${args[@]}"
+}
+EOF
+        printf '%s\n%s\n%s\n' "$NVDD_TEST_STUB" "$WMB_SRC" "$SDDM_SRC"
+        printf 'setup_data_dir_mounts %q\n' "${work_dd}/fstab_other"
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] \
+        && grep -q '已挂载其他存储（/dev/nvme0n1p1），跳过覆盖挂载' <<<"$out" \
+        && ! grep -q '/var/lib/postgresql' "${work_dd}/fstab_other" \
+        && [[ "$(grep -c 'bind,x-systemd\.requires-mounts-for=' "${work_dd}/fstab_other")" -eq 3 ]]; then
+        ok "setup_data_dir_mounts 对已挂载其他存储的目录跳过且不写冲突 fstab 行"
+    else
+        ng "setup_data_dir_mounts 其他存储跳过异常" "rc=$rc out=$out"
+    fi
+
+    # 19d. 第 2 个目录 mount --bind 失败时逆序 umount 第 1 个目录并还原 fstab
+    printf '# original fstab\nUUID=2222 / ext4 defaults 0 1' >"${work_dd}/fstab_fail"
+    fstab_fail_orig="$(cat "${work_dd}/fstab_fail")"
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+success() { echo "OK:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+run() { "\$@"; }
+APP_ROOT="${work_dd}/app2"
+APP_DATA="${work_dd}/app2/data"
+APP_LOGS="${work_dd}/app2/logs"
+DATA_DIR="${work_dd}/data_empty"
+DRY_RUN=false
+MOUNT_CALLS=0
+MOUNTED_LIST="${work_dd}/mounted_fail"
+UMOUNT_LOG="${work_dd}/umount_fail"
+: >"\$MOUNTED_LIST"
+: >"\$UMOUNT_LOG"
+findmnt() {
+    local target="\${@: -1}"
+    if [[ "\$*" == *"-o TARGET --target"* || "\$*" == *"-o SOURCE --target"* ]]; then
+        return 1
+    fi
+    grep -F "|\${target}" "\$MOUNTED_LIST" | tail -1 | cut -d'|' -f1
+}
+mount() {
+    MOUNT_CALLS=\$((MOUNT_CALLS + 1))
+    if [[ "\$MOUNT_CALLS" -eq 1 ]]; then
+        echo "\$2|\$3" >>"\$MOUNTED_LIST"
+        return 0
+    fi
+    return 1
+}
+umount() { echo "\$1" >>"\$UMOUNT_LOG"; return 0; }
+mkdir() {
+    local args=()
+    for a in "\$@"; do
+        if [[ "\$a" == "/var/lib/postgresql" ]]; then
+            args+=("${work_dd}/pg_dst2")
+        else
+            args+=("\$a")
+        fi
+    done
+    command mkdir "\${args[@]}"
+}
+EOF
+        printf '%s\n%s\n%s\n' "$NVDD_TEST_STUB" "$WMB_SRC" "$SDDM_SRC"
+        printf 'setup_data_dir_mounts %q\n' "${work_dd}/fstab_fail"
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 99 ]] \
+        && grep -q '挂载失败或源核验未通过' <<<"$out" \
+        && [[ "$(cat "${work_dd}/umount_fail")" == "/var/lib/postgresql" ]] \
+        && [[ "$(cat "${work_dd}/fstab_fail")" == "$fstab_fail_orig" ]]; then
+        ok "setup_data_dir_mounts 第 2 个目录失败时逆序 umount 已挂载项并还原 fstab"
+    else
+        ng "setup_data_dir_mounts 失败回滚异常" "rc=$rc out=$out umount=$(cat "${work_dd}/umount_fail")"
+    fi
+
+    # 19e. 源核验不匹配时逆序 umount 全部本次挂载项并还原 fstab
+    printf '# original fstab\nUUID=4444 / ext4 defaults 0 1\n' >"${work_dd}/fstab_mismatch"
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+success() { echo "OK:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+run() { "\$@"; }
+APP_ROOT="${work_dd}/app3"
+APP_DATA="${work_dd}/app3/data"
+APP_LOGS="${work_dd}/app3/logs"
+DATA_DIR="${work_dd}/data_empty"
+DRY_RUN=false
+MOUNTED_LIST="${work_dd}/mounted_mismatch"
+UMOUNT_LOG="${work_dd}/umount_mismatch"
+: >"\$MOUNTED_LIST"
+: >"\$UMOUNT_LOG"
+findmnt() {
+    local target="\${@: -1}"
+    if [[ "\$*" == *"-o TARGET --target"* || "\$*" == *"-o SOURCE --target"* ]]; then
+        return 1
+    fi
+    if [[ "\$target" == "${work_dd}/app3/backups" ]] && grep -q "|\${target}" "\$MOUNTED_LIST"; then
+        echo "/dev/wrong_source"
+        return 0
+    fi
+    grep -F "|\${target}" "\$MOUNTED_LIST" | tail -1 | cut -d'|' -f1
+}
+mount() {
+    echo "\$2|\$3" >>"\$MOUNTED_LIST"
+    return 0
+}
+umount() { echo "\$1" >>"\$UMOUNT_LOG"; return 0; }
+mkdir() {
+    local args=()
+    for a in "\$@"; do
+        if [[ "\$a" == "/var/lib/postgresql" ]]; then
+            args+=("${work_dd}/pg_dst3")
+        else
+            args+=("\$a")
+        fi
+    done
+    command mkdir "\${args[@]}"
+}
+EOF
+        printf '%s\n%s\n%s\n' "$NVDD_TEST_STUB" "$WMB_SRC" "$SDDM_SRC"
+        printf 'setup_data_dir_mounts %q\n' "${work_dd}/fstab_mismatch"
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 99 ]] \
+        && grep -q '挂载失败或源核验未通过' <<<"$out" \
+        && [[ "$(cat "${work_dd}/umount_mismatch")" == $'/opt/inspect/backups\n/var/lib/postgresql' || "$(cat "${work_dd}/umount_mismatch")" == "${work_dd}/app3/backups"$'\n'"/var/lib/postgresql" ]] \
+        && [[ "$(cat "${work_dd}/fstab_mismatch")" == $'# original fstab\nUUID=4444 / ext4 defaults 0 1' ]]; then
+        ok "setup_data_dir_mounts 源核验不匹配时逆序 umount 全部本次挂载项并还原 fstab"
+    else
+        ng "setup_data_dir_mounts 源核验不匹配回滚异常" "rc=$rc out=$out umount=$(cat "${work_dd}/umount_mismatch")"
+    fi
+
+    # 19f. 源或目标为符号链接时 die 拦截
+    mkdir -p "${work_dd}/app_sym" "${work_dd}/sym_target"
+    ln -s "${work_dd}/sym_target" "${work_dd}/app_sym/logs"
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+info() { echo "INFO:\$*"; }
+warn() { echo "WARN:\$*"; }
+dim()  { echo "DIM:\$*"; }
+success() { echo "OK:\$*"; }
+die()  { echo "DIE:\$*"; exit 99; }
+run() { "\$@"; }
+APP_ROOT="${work_dd}/app_sym"
+APP_DATA="${work_dd}/app_sym/data"
+APP_LOGS="${work_dd}/app_sym/logs"
+DATA_DIR="${work_dd}/data_empty"
+DRY_RUN=false
+findmnt() { return 1; }
+EOF
+        printf '%s\n%s\n%s\n' "$NVDD_TEST_STUB" "$WMB_SRC" "$SDDM_SRC"
+        printf 'setup_data_dir_mounts %q\n' "${work_dd}/fstab_sym"
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 99 ]] && grep -q '不允许为符号链接' <<<"$out"; then
+        ok "setup_data_dir_mounts 拦截符号链接挂载源或目标"
+    else
+        ng "setup_data_dir_mounts 未拦截符号链接" "rc=$rc out=$out"
+    fi
+
+    # 20. write_managed_block（末尾无换行不拼接前一行、孤立 BEGIN 缺少 END 中止不截断）
+    printf 'UUID=5555 / ext4 defaults 0 1' >"${work_dd}/wmb_nonl"
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+DRY_RUN=false
+dim() { :; }
+die() { echo "DIE:\$*"; exit 99; }
+EOF
+        printf '%s\n' "$WMB_SRC"
+        printf 'write_managed_block %q "INSPECT_DATA_DIR" "/data/a /mnt/a none bind 0 0"\n' "${work_dd}/wmb_nonl"
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 0 ]] \
+        && [[ "$(sed -n '1p' "${work_dd}/wmb_nonl")" == "UUID=5555 / ext4 defaults 0 1" ]] \
+        && [[ "$(sed -n '2p' "${work_dd}/wmb_nonl")" == "# ===== BEGIN INSPECT_DATA_DIR =====" ]]; then
+        ok "write_managed_block 在目标文件末尾无换行时不会拼接破坏前一行"
+    else
+        ng "write_managed_block 末尾无换行处理异常" "rc=$rc out=$out content=$(cat "${work_dd}/wmb_nonl")"
+    fi
+
+    printf 'UUID=6666 / ext4 defaults 0 1\n# ===== BEGIN INSPECT_DATA_DIR =====\n/old /mnt/old none bind 0 0\n' >"${work_dd}/wmb_orphan"
+    orphan_orig="$(cat "${work_dd}/wmb_orphan")"
+    probe="$(mktemp)"
+    {
+        cat <<EOF
+DRY_RUN=false
+dim() { :; }
+die() { echo "DIE:\$*"; exit 99; }
+EOF
+        printf '%s\n' "$WMB_SRC"
+        printf 'write_managed_block %q "INSPECT_DATA_DIR" "/data/a /mnt/a none bind 0 0"\n' "${work_dd}/wmb_orphan"
+    } >"$probe"
+    out="$(bash "$probe" 2>&1)"; rc=$?
+    rm -f "$probe"
+    if [[ $rc -eq 99 ]] && grep -q '损坏' <<<"$out" && [[ "$(cat "${work_dd}/wmb_orphan")" == "$orphan_orig" ]]; then
+        ok "write_managed_block 遇到孤立 BEGIN 缺少 END 时中止报错且不截断原文件"
+    else
+        ng "write_managed_block 孤立 BEGIN 处理异常" "rc=$rc out=$out"
+    fi
+
+    rm -rf "$work_dd"
 fi
 
 printf '\n'

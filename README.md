@@ -40,19 +40,20 @@ less inspect-installer.sh
 sudo bash inspect-installer.sh --domain inspect.example.com
 ```
 
-生产环境建议锁定版本，避免装到预期之外的版本。通过 `--version` 指定发布 tag（如 `v1.1.37`），默认拉取 `latest` Release；国内网络默认通过 `https://ghfast.top/` 加速，可通过 `--gh-proxy ''` 直连 GitHub：
+生产环境建议锁定版本，避免装到预期之外的版本。通过 `--version` 指定发布 tag（如 `v1.1.38`），默认拉取 `latest` Release；国内网络默认通过 `https://ghfast.top/` 加速，可通过 `--gh-proxy ''` 直连 GitHub：
 
 ```bash
 # 锁定到指定 Release 版本并跳过交互确认（指定 --version 可跳过 GitHub API 查询）
-curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
-  | sudo bash -s -- --domain inspect.example.com --version v1.1.37 --yes
+curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.38/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.38 --yes
 
 # 国内镜像加速拉取脚本并锁定版本：
-curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.37/scripts/inspect-installer.sh \
-  | sudo bash -s -- --domain inspect.example.com --version v1.1.37 --yes
+curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.38/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.38 --yes
 ```
 
-- `inspect-installer.sh` 为单文件自包含脚本（`--mode auto` 自动识别首次安装或原地升级），常用参数：`--domain`、`--version`、`--gh-proxy`、`--keep-releases`、`--keep-backups`、`--pg-data-disk`、`--skip-firewall`、`--dry-run`、`--yes`。
+- `inspect-installer.sh` 为单文件自包含脚本（`--mode auto` 自动识别首次安装或原地升级），常用参数：`--domain`、`--version`、`--gh-proxy`、`--keep-releases`、`--keep-backups`、`--data-dir`、`--pg-data-disk`、`--skip-firewall`、`--dry-run`、`--yes`。
+- 首次安装支持**数据盘自动探测与 `--data-dir`**：未传 `--data-dir` / `--pg-data-disk` 时自动探测已挂载的独立可写数据盘（优先 `/data`；若宿主机 `/var/lib/postgresql` 或目标 `postgresql` 目录已存在非空数据则安全跳过），交互模式提示 `[Y/n]` 确认、`--yes` 模式自动启用（将数据库/备份/报告/日志绑定挂载至该目录）；也可显式传 `--data-dir /data` 指定目录，或传 `--data-dir none`（或 `off`）禁用自动探测并留在系统盘。
 - 首次执行前建议加 `--dry-run` 预演，不产生任何变更；CI 或 `curl | bash` 等无终端场景必须显式加 `--yes`。
 - 卸载：`sudo ./scripts/uninstall.sh` 停服务并保留数据库与备份，`--purge-data` 才彻底删除
   （需二次键入 DELETE 确认）。
@@ -104,7 +105,7 @@ curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/
 # 国内镜像加速拉取脚本并升级到最新 Release：
 curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
   | sudo bash -s -- --yes
-sudo bash inspect-installer.sh --version v1.1.37 --yes   # 锁定到指定 Release 版本
+sudo bash inspect-installer.sh --version v1.1.38 --yes   # 锁定到指定 Release 版本
 sudo bash inspect-installer.sh --dry-run                 # 仅打印将执行的操作，不产生任何变更
 sudo bash inspect-installer.sh --force --yes             # 目标与当前一致时仍强制重新下载覆盖
 sudo bash inspect-installer.sh --keep-releases 3 --yes   # 升级成功后保留最近 3 个历史版本（默认 2）
@@ -246,7 +247,7 @@ REDIS_URL=redis://:dev_redis_2024@127.0.0.1:16380/0
 
 Made with ❤️ by Izumi0527
 
-**项目版本**: v1.1.37 | **API版本**: v1.1.37 | **最后更新**: 2026-12-05
+**项目版本**: v1.1.38 | **API版本**: v1.1.38 | **最后更新**: 2026-12-05
 
 版本号权威源为仓库根 `VERSION` 文件
 

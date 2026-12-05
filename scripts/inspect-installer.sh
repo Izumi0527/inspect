@@ -7,7 +7,7 @@
 #
 # 用法（国内加速，指定 --version 可跳过 GitHub API 查询）:
 #   curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
-#     | sudo bash -s -- --domain inspect.example.com --version v1.1.37 --yes
+#     | sudo bash -s -- --domain inspect.example.com --version v1.1.38 --yes
 #
 # 用法（原地升级，自动检测 /opt/inspect/config/.env）:
 #   curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
@@ -69,6 +69,9 @@ main() {
     local KEEP_RELEASES="${KEEP_RELEASES:-2}"
     local KEEP_BACKUPS="${KEEP_BACKUPS:-3}"
     local PG_DATA_DISK=""
+    local DATA_DIR_ARG=""
+    local DATA_DIR=""
+    local DATA_DIR_DISABLED=false
     local SKIP_FIREWALL=false
     local SKIP_BACKUP=false
     local FORCE=false
@@ -189,6 +192,24 @@ main() {
         [[ "$reply" =~ ^[Yy]$ ]]
     }
 
+    confirm_default_yes() {
+        [[ "${ASSUME_YES:-false}" == true ]] && return 0
+        [[ "${DRY_RUN:-false}" == true ]] && return 0
+        local prompt="$1" reply
+
+        if [[ ! -t 0 ]] \
+            || [[ "$(ps -o stat= -p $$ 2>/dev/null)" != *+* ]]; then
+            error "需要交互确认，但当前 stdin 不可交互: ${prompt}"
+            error "  请追加 --yes 显式确认，或改在交互式终端中执行"
+            return 1
+        fi
+
+        if ! read -r -p "$prompt [Y/n] " reply; then
+            return 1
+        fi
+        [[ -z "$reply" || "$reply" =~ ^[Yy]$ ]]
+    }
+
     with_timeout() {
         local secs="$1" desc="$2"
         shift 2
@@ -248,14 +269,34 @@ main() {
         fi
 
         touch "$file"
-        if grep -qF "$begin" "$file"; then
-            sed -i "/^${begin}$/,/^${end}$/d" "$file"
+        local tmp_file rc=0
+        tmp_file="$(mktemp)"
+        awk -v b="$begin" -v e="$end" '
+            $0 == b {
+                if (in_block) { exit 2 }
+                in_block = 1
+                next
+            }
+            $0 == e && in_block {
+                in_block = 0
+                next
+            }
+            !in_block { print }
+            END {
+                if (in_block) { exit 2 }
+            }
+        ' "$file" >"$tmp_file" || rc=$?
+        if [[ $rc -ne 0 ]]; then
+            rm -f "$tmp_file"
+            die "受管配置块 ${marker} 损坏（缺少结束标记或嵌套异常），已中止修改: ${file}"
         fi
         {
-            echo "$begin"
-            echo "$content"
-            echo "$end"
-        } >>"$file"
+            printf '%s\n' "$begin"
+            printf '%s\n' "$content"
+            printf '%s\n' "$end"
+        } >>"$tmp_file"
+        cat "$tmp_file" >"$file"
+        rm -f "$tmp_file"
     }
 
     gen_secret() {
@@ -323,6 +364,7 @@ main() {
   --gh-proxy <URL>           GitHub 下载加速前缀（默认 https://ghfast.top/，传 '' 直连）
   --keep-releases <N>        升级成功后保留最近 N 个历史版本（默认 2，须为正整数）
   --keep-backups <N>         升级成功后保留最近 N 份升级前数据库备份（默认 3，须为正整数）
+  --data-dir <目录>          首次安装将数据（数据库/备份/报告/日志）挂载到已有数据盘目录，如 /data（传 none 禁用自动探测）
   --pg-data-disk <设备>      首次安装时挂载独立 PostgreSQL 数据盘，如 /dev/sdb
   --skip-firewall            首次安装时跳过 ufw 防火墙配置
   --skip-backup              升级时跳过 pg_dump 升级前数据库备份
@@ -338,7 +380,7 @@ main() {
 
   # 国内加速安装并锁定版本（指定 --version 可跳过 GitHub API 查询）
   curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
-    | sudo bash -s -- --domain inspect.example.com --version v1.1.37 --yes
+    | sudo bash -s -- --domain inspect.example.com --version v1.1.38 --yes
 
   # 升级到最新 Release（或指定 --version v1.2.0）
   curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/main/scripts/inspect-installer.sh \
@@ -370,6 +412,9 @@ EOF
                 --pg-data-disk)
                     [[ $# -ge 2 && -n "${2:-}" ]] || die "--pg-data-disk 需要块设备路径"
                     PG_DATA_DISK="$2"; shift 2 ;;
+                --data-dir)
+                    [[ $# -ge 2 && -n "${2:-}" ]] || die "--data-dir 需要参数（如 /data 或 none）"
+                    DATA_DIR_ARG="$2"; shift 2 ;;
                 --skip-firewall)   SKIP_FIREWALL=true; shift ;;
                 --skip-backup)     SKIP_BACKUP=true; shift ;;
                 --force)           FORCE=true; shift ;;
@@ -397,6 +442,19 @@ EOF
 
         if [[ -n "$DOMAIN" ]] && ! validate_domain "$DOMAIN"; then
             die "--domain 格式非法: ${DOMAIN}"
+        fi
+
+        if [[ -n "$DATA_DIR_ARG" ]]; then
+            case "${DATA_DIR_ARG,,}" in
+                none|off)
+                    DATA_DIR_DISABLED=true
+                    DATA_DIR=""
+                    ;;
+                *)
+                    [[ -z "$PG_DATA_DISK" ]] || die "--data-dir 与 --pg-data-disk 不能同时使用"
+                    DATA_DIR="$(normalize_and_validate_data_dir "$DATA_DIR_ARG")" || exit $?
+                    ;;
+            esac
         fi
     }
 
@@ -737,6 +795,269 @@ EOF
         success "数据盘已挂载到 /var/lib/postgresql"
     }
 
+    normalize_and_validate_data_dir() {
+        local dir="${1:-}"
+        while [[ "$dir" != "/" && "$dir" == */ ]]; do
+            dir="${dir%/}"
+        done
+
+        if [[ "$dir" == *$'\n'* || "$dir" == *$'\r'* || ! "$dir" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            die "--data-dir 路径格式非法（仅允许以 / 开头的字母、数字、._/-）: ${dir}"
+        fi
+
+        if [[ "$dir" == *"//"* || "${dir}/" == *"/../"* || "${dir}/" == *"/./"* ]]; then
+            die "--data-dir 不允许包含 //、/./ 或 /../ 路径穿越: ${dir}"
+        fi
+
+        case "$dir" in
+            ""|/|\
+            /bin|/bin/*|/boot|/boot/*|\
+            /dev|/dev/*|/efi|/efi/*|\
+            /etc|/etc/*|/home|/home/*|\
+            /lib|/lib/*|/lib64|/lib64/*|\
+            /opt|/opt/inspect|/opt/inspect/*|\
+            /proc|/proc/*|/root|/root/*|\
+            /run|/run/*|/sbin|/sbin/*|\
+            /snap|/snap/*|/sys|/sys/*|\
+            /tmp|/tmp/*|/usr|/usr/*|\
+            /var|/var/*)
+                die "--data-dir 不允许指向系统目录: ${dir}"
+                ;;
+        esac
+
+        printf '%s\n' "$dir"
+    }
+
+    detect_candidate_data_dir() {
+        local mounts target fstype source opts avail_gb root_source
+        local best_target="" best_fstype="" best_avail=0
+        root_source="$(findmnt -rn -o SOURCE / 2>/dev/null || true)"
+        mounts="$(findmnt -rn -o TARGET,FSTYPE,SOURCE,OPTIONS -t ext4,ext3,ext2,xfs,btrfs,zfs 2>/dev/null || true)"
+        [[ -n "$mounts" ]] || return 0
+
+        while IFS=$' \t' read -r target fstype source opts _; do
+            [[ -n "$target" ]] || continue
+            [[ "$source" == *"["* ]] && continue
+            [[ -n "$root_source" && "$source" == "$root_source" ]] && continue
+            [[ -n "$opts" && ",${opts}," == *",ro,"* ]] && continue
+
+            case "$target" in
+                /|/boot|/boot/*|/efi|/efi/*|/home|/home/*|/tmp|/tmp/*|/var|/var/*|/usr|/usr/*|/opt|/opt/*|/etc|/etc/*|/root|/root/*|/snap|/snap/*|/run|/run/*|/dev|/dev/*|/proc|/proc/*|/sys|/sys/*)
+                    continue
+                    ;;
+            esac
+
+            [[ "$target" =~ ^/[A-Za-z0-9._/-]+$ ]] || continue
+
+            avail_gb="$(df -BG --output=avail "$target" 2>/dev/null | tail -1 | tr -dc '0-9' || true)"
+            [[ -n "$avail_gb" && "$avail_gb" -ge 10 ]] || continue
+
+            if [[ "$target" == "/data" ]]; then
+                printf '%s|%s|%s\n' "$target" "$fstype" "$avail_gb"
+                return 0
+            fi
+
+            if [[ "$avail_gb" -gt "$best_avail" ]]; then
+                best_target="$target"
+                best_fstype="$fstype"
+                best_avail="$avail_gb"
+            fi
+        done <<<"$mounts"
+
+        if [[ -n "$best_target" ]]; then
+            printf '%s|%s|%s\n' "$best_target" "$best_fstype" "$best_avail"
+        fi
+    }
+
+    resolve_install_data_dir() {
+        if [[ "$DATA_DIR_DISABLED" == true ]]; then
+            info "数据存储    : 系统盘 /（已通过 --data-dir none 禁用数据盘自动挂载）"
+            return 0
+        fi
+
+        if [[ -n "$PG_DATA_DISK" ]]; then
+            info "数据存储    : PostgreSQL 独立裸盘 ${PG_DATA_DISK}"
+            return 0
+        fi
+
+        if [[ -n "$DATA_DIR" ]]; then
+            if [[ "$DRY_RUN" != true && ! -d "$DATA_DIR" ]]; then
+                die "数据盘目录不存在: ${DATA_DIR}（请确认数据盘已挂载，避免误把数据写入系统盘）"
+            elif [[ "$DRY_RUN" == true && ! -d "$DATA_DIR" ]]; then
+                warn "[dry-run] 目录 ${DATA_DIR} 当前不存在，实际安装前请先确认数据盘已挂载"
+            fi
+
+            if [[ -d "$DATA_DIR" ]]; then
+                local real_dir
+                real_dir="$(readlink -f "$DATA_DIR" 2>/dev/null || echo "$DATA_DIR")"
+                DATA_DIR="$(normalize_and_validate_data_dir "$real_dir")" || exit $?
+
+                if [[ "$(findmnt -n -o TARGET --target "$DATA_DIR" 2>/dev/null || true)" == "/" ]]; then
+                    warn "${DATA_DIR} 当前位于根分区 / 上，并未挂载独立数据盘"
+                fi
+            fi
+
+            info "数据存储    : ${DATA_DIR}（数据库/备份/报告/日志将绑定挂载至该目录）"
+            return 0
+        fi
+
+        local cand=""
+        cand="$(detect_candidate_data_dir)"
+        if [[ -z "$cand" ]]; then
+            info "数据存储    : 系统盘 /（未检测到独立数据盘挂载点；如需分流可先挂载 /data 或传 --data-dir <目录>）"
+            return 0
+        fi
+
+        local cand_dir="" cand_fstype="" cand_avail=""
+        IFS='|' read -r cand_dir cand_fstype cand_avail <<<"$cand"
+
+        if ! findmnt -n /var/lib/postgresql &>/dev/null; then
+            if [[ -d /var/lib/postgresql && -n "$(ls -A /var/lib/postgresql 2>/dev/null)" ]]; then
+                warn "检测到独立数据盘 ${cand_dir}，但宿主机 /var/lib/postgresql 已存在非空数据，已跳过自动挂载以防遮盖；如需使用请手动迁移或显式指定 --data-dir ${cand_dir}"
+                DATA_DIR=""
+                return 0
+            fi
+            if [[ -d "${cand_dir}/postgresql" && -n "$(ls -A "${cand_dir}/postgresql" 2>/dev/null)" ]]; then
+                warn "检测到独立数据盘 ${cand_dir}，但 ${cand_dir}/postgresql 已存在非空数据，已跳过自动挂载；如需复用请显式指定 --data-dir ${cand_dir}"
+                DATA_DIR=""
+                return 0
+            fi
+        fi
+
+        info "检测到独立数据盘: ${cand_dir}（${cand_fstype}，可用 ${cand_avail} GB）"
+        if [[ "$DRY_RUN" == true ]]; then
+            DATA_DIR="$cand_dir"
+            dim "[dry-run] 交互安装将提示是否挂载到 ${cand_dir}（--yes 模式自动启用，传 --data-dir none 可禁用）"
+        elif [[ "$ASSUME_YES" == true ]]; then
+            DATA_DIR="$cand_dir"
+            info "  --yes 模式下将自动把数据库/备份/报告/日志挂载至 ${DATA_DIR}（传 --data-dir none 可留在系统盘）"
+        else
+            if confirm_default_yes "是否自动将数据库、备份、报告与日志目录挂载到 ${cand_dir}？"; then
+                DATA_DIR="$cand_dir"
+                info "  已启用数据盘目录: ${DATA_DIR}"
+            else
+                DATA_DIR=""
+                info "  已跳过数据盘自动挂载，数据将保存在系统盘 /"
+            fi
+        fi
+    }
+
+    setup_data_dir_mounts() {
+        [[ -z "$DATA_DIR" ]] && return 0
+        DATA_DIR="$(normalize_and_validate_data_dir "$DATA_DIR")"
+
+        local fstab_file="${1:-/etc/fstab}"
+        local -a src_dirs=(
+            "${DATA_DIR}/postgresql"
+            "${DATA_DIR}/inspect-backups"
+            "${DATA_DIR}/inspect-data"
+            "${DATA_DIR}/inspect-logs"
+        )
+        local -a dst_dirs=(
+            "/var/lib/postgresql"
+            "${APP_ROOT}/backups"
+            "${APP_DATA}"
+            "${APP_LOGS}"
+        )
+        local -a need_mount_src=()
+        local -a need_mount_dst=()
+        local -a mounted_now=()
+        local fstab_lines=""
+        local data_root_mount="" data_root_src=""
+        data_root_mount="$(findmnt -rn -o TARGET --target "$DATA_DIR" 2>/dev/null || true)"
+        data_root_src="$(findmnt -rn -o SOURCE --target "$DATA_DIR" 2>/dev/null || true)"
+
+        local i src dst cur_src rel_sub expected_src
+        for i in "${!src_dirs[@]}"; do
+            src="${src_dirs[$i]}"
+            dst="${dst_dirs[$i]}"
+            if [[ ! "$dst" =~ ^/[A-Za-z0-9._/-]+$ || "$dst" == *"//"* || "${dst}/" == *"/../"* || "${dst}/" == *"/./"* ]]; then
+                die "挂载目标路径非法: ${dst}"
+            fi
+            if [[ -L "$src" || -L "$dst" ]]; then
+                die "挂载源或目标不允许为符号链接: ${src} -> ${dst}"
+            fi
+
+            run mkdir -p "$src" "$dst"
+
+            if [[ -n "$data_root_mount" && "$data_root_mount" != "/" ]]; then
+                rel_sub="${src#"${data_root_mount}"}"
+            else
+                rel_sub="$src"
+            fi
+            expected_src=""
+            [[ -n "$data_root_src" ]] && expected_src="${data_root_src}[${rel_sub}]"
+
+            cur_src="$(findmnt -rn -o SOURCE "$dst" 2>/dev/null || true)"
+            if [[ -n "$cur_src" ]]; then
+                if [[ "$cur_src" == "$src" || ( -n "$expected_src" && "$cur_src" == "$expected_src" ) ]]; then
+                    dim "  ${dst} 已挂载至 ${src}，保留持久化配置"
+                    [[ -n "$fstab_lines" ]] && fstab_lines+=$'\n'
+                    fstab_lines+="${src} ${dst} none bind,x-systemd.requires-mounts-for=${DATA_DIR} 0 0"
+                else
+                    warn "  ${dst} 已挂载其他存储（${cur_src}），跳过覆盖挂载"
+                fi
+            else
+                if [[ "$DRY_RUN" != true && -n "$(ls -A "$dst" 2>/dev/null)" ]]; then
+                    warn "挂载目标 ${dst} 非空，请确认不会遮盖已有文件"
+                fi
+                need_mount_src+=("$src")
+                need_mount_dst+=("$dst")
+                [[ -n "$fstab_lines" ]] && fstab_lines+=$'\n'
+                fstab_lines+="${src} ${dst} none bind,x-systemd.requires-mounts-for=${DATA_DIR} 0 0"
+            fi
+        done
+
+        if [[ -n "$fstab_lines" ]]; then
+            if [[ "$DRY_RUN" == true ]]; then
+                write_managed_block "$fstab_file" "INSPECT_DATA_DIR" "$fstab_lines"
+                for i in "${!need_mount_dst[@]}"; do
+                    run mount --bind "${need_mount_src[$i]}" "${need_mount_dst[$i]}"
+                done
+            else
+                [[ -f "$fstab_file" ]] || touch "$fstab_file"
+                local fstab_bak="${fstab_file}.bak.inspect.$(date +%Y%m%d_%H%M%S)"
+                cp -a "$fstab_file" "$fstab_bak"
+                write_managed_block "$fstab_file" "INSPECT_DATA_DIR" "$fstab_lines"
+
+                local j mount_ok=true failed_dst=""
+                for i in "${!need_mount_dst[@]}"; do
+                    src="${need_mount_src[$i]}"
+                    dst="${need_mount_dst[$i]}"
+                    if ! mount --bind "$src" "$dst"; then
+                        mount_ok=false
+                        failed_dst="$dst"
+                        break
+                    fi
+                    mounted_now+=("$dst")
+                    cur_src="$(findmnt -rn -o SOURCE "$dst" 2>/dev/null || true)"
+                    if [[ -n "$data_root_mount" && "$data_root_mount" != "/" ]]; then
+                        rel_sub="${src#"${data_root_mount}"}"
+                    else
+                        rel_sub="$src"
+                    fi
+                    expected_src=""
+                    [[ -n "$data_root_src" ]] && expected_src="${data_root_src}[${rel_sub}]"
+                    if [[ -z "$cur_src" ]] || { [[ "$cur_src" != "$src" ]] && [[ -z "$expected_src" || "$cur_src" != "$expected_src" ]]; }; then
+                        mount_ok=false
+                        failed_dst="$dst"
+                        break
+                    fi
+                done
+
+                if [[ "$mount_ok" != true ]]; then
+                    for ((j=${#mounted_now[@]}-1; j>=0; j--)); do
+                        umount "${mounted_now[$j]}" 2>/dev/null || true
+                    done
+                    cp -a "$fstab_bak" "$fstab_file"
+                    die "挂载失败或源核验未通过（${failed_dst}），已自动卸载本次新增挂载并还原 ${fstab_file}（备份：${fstab_bak}）"
+                fi
+            fi
+        fi
+
+        success "数据盘目录已挂载完成（${DATA_DIR}）"
+    }
+
     build_cert_san() {
         local host="$1"
         if [[ "$host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
@@ -908,7 +1229,19 @@ UNITEOF
         awk -v m="$mem_gb" -v r="$required_mem" 'BEGIN{exit !(m+0 < r)}' \
             && warn "内存 ${mem_gb} GB 低于推荐的 ${required_mem} GB"
         [[ "$cpu_cores" -lt 4 ]] && warn "CPU ${cpu_cores} 核低于推荐的 4 核"
-        [[ "$disk_gb" -lt 60 ]] && warn "根分区可用 ${disk_gb} GB 偏小，建议至少 100 GB"
+        resolve_install_data_dir
+
+        if [[ -n "$DATA_DIR" ]]; then
+            if [[ -d "$DATA_DIR" ]]; then
+                local data_disk_gb
+                data_disk_gb=$(df -BG --output=avail "$DATA_DIR" | tail -1 | tr -dc '0-9')
+                [[ -n "$data_disk_gb" && "$data_disk_gb" -lt 60 ]] \
+                    && warn "数据盘 ${DATA_DIR} 可用 ${data_disk_gb} GB 偏小，建议至少 100 GB"
+            fi
+            [[ "$disk_gb" -lt 20 ]] && warn "根分区可用 ${disk_gb} GB 偏小，建议至少 20 GB"
+        else
+            [[ "$disk_gb" -lt 60 ]] && warn "根分区可用 ${disk_gb} GB 偏小，建议至少 100 GB"
+        fi
 
         confirm "确认开始安装 Inspect ${ver}？" || die "用户取消"
 
@@ -935,10 +1268,11 @@ APTCONF
         if ! id "$APP_USER" &>/dev/null; then
             run useradd -r -m -d "$APP_ROOT" -s /bin/bash "$APP_USER"
         fi
+        setup_data_dir_mounts
         run mkdir -p "$APP_RELEASES" "$APP_BIN" "$APP_CONF" \
             "$APP_LOGS/backend" "$APP_LOGS/nginx" \
             "$APP_DATA/reports/monitoring" "$BACKUP_DIR"
-        run chown -R "$APP_USER:$APP_USER" "$APP_ROOT"
+        run chown -R "$APP_USER:$APP_USER" "$APP_ROOT" "$APP_LOGS" "$APP_DATA" "${APP_ROOT}/backups"
         run chmod 750 "$APP_CONF"
 
         write_managed_block /etc/sysctl.d/99-inspect.conf "INSPECT" "$(cat <<'SYSCTL'
@@ -1031,6 +1365,10 @@ LIMITS
         run_sh "DEBIAN_FRONTEND=noninteractive apt-get ${APT_OPTS} install -y -q \
             postgresql-${PG_VERSION} postgresql-client-${PG_VERSION} \
             timescaledb-2-postgresql-${PG_VERSION} timescaledb-tools"
+
+        if [[ -n "$DATA_DIR" ]] && id postgres &>/dev/null; then
+            run chown postgres:postgres /var/lib/postgresql
+        fi
 
         run_sh "timescaledb-tune --pg-config=/usr/lib/postgresql/${PG_VERSION}/bin/pg_config --quiet --yes" \
             || warn "timescaledb-tune 执行失败，将使用手动调优参数"
@@ -1486,6 +1824,9 @@ BACKUPEOF
         echo "访问地址 : https://${DOMAIN}"
         echo "默认账号 : admin（初始密码见 ${CRED_FILE} 的 ADMIN_PASSWORD，权限 600）"
         echo "当前版本 : ${APP_CURRENT} -> $(readlink -f "$APP_CURRENT" 2>/dev/null || true)"
+        if [[ -n "$DATA_DIR" ]]; then
+            echo "数据目录 : ${DATA_DIR}（数据库/备份/报告/日志）"
+        fi
     }
 
     # ==========================================
@@ -1626,6 +1967,10 @@ BACKUPEOF
     do_upgrade() {
         local ver="$1" arch="$2"
         step_banner "原地升级 Inspect -> v${ver} (${arch})"
+
+        if [[ -n "$DATA_DIR" || "$DATA_DIR_DISABLED" == true ]]; then
+            warn "--data-dir 仅在首次安装生效，升级模式保持现有目录挂载不变"
+        fi
 
         [[ -f "$ENV_FILE" ]] || die "未检测到配置文件 ${ENV_FILE}，请使用 --mode install 执行首次安装"
 
