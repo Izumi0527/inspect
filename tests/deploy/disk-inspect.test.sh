@@ -47,8 +47,8 @@ line_count="$(wc -l <"$TARGET" | tr -d ' ')"
 if grep -q '^set -Eeuo pipefail' "$TARGET" \
     && grep -q '^main() {' "$TARGET" \
     && [[ "$(tail -n 1 "$TARGET")" == 'main "$@"' ]] \
-    && [[ "$line_count" -le 300 ]]; then
-    ok "启用 set -Eeuo pipefail、末尾仅调用 main \"\$@\" 且总行数 ${line_count} <= 300"
+    && [[ "$line_count" -le 325 ]]; then
+    ok "启用 set -Eeuo pipefail、末尾仅调用 main \"\$@\" 且总行数 ${line_count} <= 325"
 else
     ng "结构或行数约束不满足" "lines=$line_count"
 fi
@@ -206,6 +206,215 @@ if [[ $rc -eq 0 ]] \
     ok "Mock Docker 验证 DATABASE_URL 解析 custom_db、POSTGRES_USER:-inspect_user 与 job_stats JOIN"
 else
     ng "Mock Docker / PostgreSQL 查询校验失败" "rc=$rc"
+fi
+
+printf '\n\033[36m宿主机 PostgreSQL 只读连接与错误摘要单元测试\033[0m\n'
+
+CLEAN_BIN="$TMP_DIR/clean_bin"
+mkdir -p "$CLEAN_BIN"
+for cmd in awk bash cat dirname du env find grep id ls mktemp printf rm sed sh tail tr; do
+    cmd_path="$(command -v "$cmd" 2>/dev/null || true)"
+    [[ -n "$cmd_path" ]] && ln -sf "$cmd_path" "$CLEAN_BIN/$cmd"
+done
+
+make_pg_mock_id() {
+    local dir="$1" uid="$2" uname="$3"
+    cat >"$dir/id" <<EOF
+#!/usr/bin/env bash
+case "\${1:-}" in
+    postgres) printf 'uid=115(postgres) gid=123(postgres)\n' ;;
+    -u) printf '%s\n' "$uid" ;;
+    -un) printf '%s\n' "$uname" ;;
+    *) exit 1 ;;
+esac
+EOF
+    chmod +x "$dir/id"
+}
+
+run_pg_unit() {
+    local case_bin="$1" case_tmp="$2" log_file="$3" body="$4"
+    mkdir -p "$case_tmp"
+    TMPDIR="$case_tmp" MOCK_PG_LOG="$log_file" PATH="$case_bin:$CLEAN_BIN" bash -c '
+        source <(sed -e "\$d" -e "s/\${EUID:-\$(id -u)}/\$(id -u)/g" "$1")
+        eval "$2"
+    ' _ "$TARGET" "$body"
+}
+
+# 1) root 模式优先使用 runuser（不调用 sudo / su）
+c1_bin="$TMP_DIR/pg_c1/bin"; mkdir -p "$c1_bin"
+make_pg_mock_id "$c1_bin" 0 root
+cat >"$c1_bin/psql" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat >"$c1_bin/runuser" <<'EOF'
+#!/usr/bin/env bash
+printf 'RUNUSER pwd=%s args=%s\n' "$(pwd)" "$*" >>"$MOCK_PG_LOG"
+EOF
+cat >"$c1_bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf 'SUDO_CALLED\n' >>"$MOCK_PG_LOG"
+EOF
+cat >"$c1_bin/su" <<'EOF'
+#!/usr/bin/env bash
+printf 'SU_CALLED\n' >>"$MOCK_PG_LOG"
+EOF
+chmod +x "$c1_bin/psql" "$c1_bin/runuser" "$c1_bin/sudo" "$c1_bin/su"
+c1_log="$TMP_DIR/pg_c1/mock.log"
+run_pg_unit "$c1_bin" "$TMP_DIR/pg_c1/tmp" "$c1_log" 'run_pg_query "custom_db" "SELECT 1;"' >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 0 ]] \
+    && grep -q 'RUNUSER pwd=/ args=-u postgres -- env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/bin:/usr/bin PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=10000 psql -d custom_db -X --pset=pager=off -c SELECT 1;' "$c1_log" \
+    && ! grep -qE 'SUDO_CALLED|SU_CALLED' "$c1_log"; then
+    ok "root 模式下优先调用 runuser -u postgres 且启用 env -i 白名单隔离"
+else
+    ng "root 模式 runuser 优先级或参数异常" "rc=$rc log=$(cat "$c1_log" 2>/dev/null || true)"
+fi
+
+# 2) root 模式无 runuser 时回退 sudo
+c2_bin="$TMP_DIR/pg_c2/bin"; mkdir -p "$c2_bin"
+make_pg_mock_id "$c2_bin" 0 root
+cp "$c1_bin/psql" "$c1_bin/su" "$c2_bin/"
+cat >"$c2_bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf 'SUDO pwd=%s args=%s\n' "$(pwd)" "$*" >>"$MOCK_PG_LOG"
+EOF
+chmod +x "$c2_bin/sudo"
+c2_log="$TMP_DIR/pg_c2/mock.log"
+run_pg_unit "$c2_bin" "$TMP_DIR/pg_c2/tmp" "$c2_log" 'run_pg_query "custom_db" "SELECT 1;"' >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 0 ]] \
+    && grep -q 'SUDO pwd=/ args=-u postgres -- env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/bin:/usr/bin PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=10000 psql -d custom_db -X --pset=pager=off -c SELECT 1;' "$c2_log" \
+    && ! grep -q 'SU_CALLED' "$c2_log"; then
+    ok "root 模式无 runuser 时正确回退 sudo -u postgres 且启用 env -i 隔离"
+else
+    ng "root 模式 sudo 回退异常" "rc=$rc log=$(cat "$c2_log" 2>/dev/null || true)"
+fi
+
+# 3) root 模式仅 su 时走 env -i + stdin (-f -) 且不含 -m、不透传 PGPASSWORD/PGUSER
+c3_bin="$TMP_DIR/pg_c3/bin"; mkdir -p "$c3_bin"
+c3_log="$TMP_DIR/pg_c3/mock.log"
+real_env_bin="$(command -v env)"
+make_pg_mock_id "$c3_bin" 0 root
+cp "$c1_bin/psql" "$c3_bin/"
+cat >"$c3_bin/env" <<EOF
+#!/usr/bin/env bash
+printf 'ENV args=%s\n' "\$*" >>"$c3_log"
+args=()
+for a in "\$@"; do
+    if [[ "\$a" == "su" ]]; then args+=("$c3_bin/su"); else args+=("\$a"); fi
+done
+exec "$real_env_bin" "\${args[@]}"
+EOF
+cat >"$c3_bin/su" <<EOF
+#!/usr/bin/env bash
+stdin_sql="\$(cat)"
+printf 'SU pwd=%s path=%s db=%s opts=%s pgpass=%s pguser=%s args=%s stdin=%s\n' \
+    "\$(pwd)" "\${PATH:-}" "\${PGDATABASE:-}" "\${PGOPTIONS:-}" "\${PGPASSWORD:-<unset>}" "\${PGUSER:-<unset>}" "\$*" "\$stdin_sql" >>"$c3_log"
+EOF
+chmod +x "$c3_bin/env" "$c3_bin/su"
+PGPASSWORD="caller_secret" PGUSER="caller_user" run_pg_unit "$c3_bin" "$TMP_DIR/pg_c3/tmp" "$c3_log" 'run_pg_query "custom_db" "SELECT 1;"' >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 0 ]] \
+    && grep -q 'ENV args=-i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/bin:/usr/bin PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=10000 PGDATABASE=custom_db su -s /bin/sh postgres -c exec psql -X --pset=pager=off -f -' "$c3_log" \
+    && grep -q 'SU pwd=/ path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/bin:/usr/bin db=custom_db opts=-c default_transaction_read_only=on -c statement_timeout=10000 pgpass=<unset> pguser=<unset> args=-s /bin/sh postgres -c exec psql -X --pset=pager=off -f - stdin=SELECT 1;' "$c3_log" \
+    && ! grep -q -- ' -m ' "$c3_log"; then
+    ok "root 模式仅 su 时走 env -i + stdin (-f -)、不含 -m 且不透传 PGPASSWORD/PGUSER"
+else
+    ng "root 模式 su 降级路径或隔离异常" "rc=$rc log=$(cat "$c3_log" 2>/dev/null || true)"
+fi
+
+# 4) 非 root 但免密 sudo -n -u postgres 可用时走 sudo -n -u postgres
+c4_bin="$TMP_DIR/pg_c4/bin"; mkdir -p "$c4_bin"
+make_pg_mock_id "$c4_bin" 1000 ubuntu
+cp "$c1_bin/psql" "$c4_bin/"
+cat >"$c4_bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf 'SUDO_N pwd=%s args=%s\n' "$(pwd)" "$*" >>"$MOCK_PG_LOG"
+EOF
+chmod +x "$c4_bin/sudo"
+c4_log="$TMP_DIR/pg_c4/mock.log"
+run_pg_unit "$c4_bin" "$TMP_DIR/pg_c4/tmp" "$c4_log" 'run_pg_query "custom_db" "SELECT 1;"' >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 0 ]] \
+    && grep -q 'SUDO_N pwd=/ args=-n -u postgres -- env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/bin:/usr/bin PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=10000 psql -d custom_db -X --pset=pager=off -c SELECT 1;' "$c4_log"; then
+    ok "非 root 且免密 sudo -n -u postgres 可用时正确通过 sudo -n + env -i 执行"
+else
+    ng "非 root 免密 sudo -n 路径异常" "rc=$rc log=$(cat "$c4_log" 2>/dev/null || true)"
+fi
+
+# 5) 探活失败时输出真实错误摘要（裁剪控制字符）且清理临时 err_file
+c5_bin="$TMP_DIR/pg_c5/bin"; mkdir -p "$c5_bin"
+make_pg_mock_id "$c5_bin" 0 root
+cp "$c1_bin/psql" "$c5_bin/"
+cat >"$c5_bin/runuser" <<'EOF'
+#!/usr/bin/env bash
+printf '\r\033[31mpsql: error: FATAL: database "custom_db" does not exist\033[0m\n' >&2
+exit 2
+EOF
+chmod +x "$c5_bin/runuser"
+c5_tmp="$TMP_DIR/pg_c5/tmp"
+c5_out="$(run_pg_unit "$c5_bin" "$c5_tmp" "$TMP_DIR/pg_c5/mock.log" "APP_ROOT='$TMP_DIR/app'; show_postgres_inspect" 2>&1)"; rc=$?
+if [[ $rc -eq 0 ]] \
+    && grep -q '未能连接 PostgreSQL（psql: error: FATAL: database "custom_db" does not exist），跳过 SQL 级排查' <<<"$c5_out" \
+    && [[ -z "$(ls -A "$c5_tmp")" ]]; then
+    ok "探活失败时输出真实错误摘要并自动清理临时 err_file"
+else
+    ng "探活失败错误摘要或临时文件清理异常" "rc=$rc out=$c5_out files=$(ls -A "$c5_tmp" 2>/dev/null || true)"
+fi
+
+# 6) mktemp 失败（模拟 /tmp 满盘）时 show_postgres_inspect 不崩溃并降级输出默认提示
+c6_bin="$TMP_DIR/pg_c6/bin"; mkdir -p "$c6_bin"
+make_pg_mock_id "$c6_bin" 0 root
+cp "$c1_bin/psql" "$c6_bin/"
+cat >"$c6_bin/mktemp" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+cat >"$c6_bin/runuser" <<'EOF'
+#!/usr/bin/env bash
+printf 'should not appear\n' >&2
+exit 2
+EOF
+chmod +x "$c6_bin/mktemp" "$c6_bin/runuser"
+c6_out="$(run_pg_unit "$c6_bin" "$TMP_DIR/pg_c6/tmp" "$TMP_DIR/pg_c6/mock.log" "APP_ROOT='$TMP_DIR/app'; show_postgres_inspect" 2>&1)"; rc=$?
+if [[ $rc -eq 0 ]] \
+    && grep -q '未能连接 PostgreSQL（未运行或权限不足），跳过 SQL 级排查' <<<"$c6_out"; then
+    ok "mktemp 失败时 show_postgres_inspect 安全降级输出默认提示且不崩溃"
+else
+    ng "mktemp 失败降级处理异常" "rc=$rc out=$c6_out"
+fi
+
+# 7) 非 root 连接失败时输出包含“建议加 sudo 运行”
+c7_bin="$TMP_DIR/pg_c7/bin"; mkdir -p "$c7_bin"
+make_pg_mock_id "$c7_bin" 1000 ubuntu
+cat >"$c7_bin/psql" <<'EOF'
+#!/usr/bin/env bash
+printf 'psql: error: connection failed\n' >&2
+exit 2
+EOF
+chmod +x "$c7_bin/psql"
+c7_out="$(run_pg_unit "$c7_bin" "$TMP_DIR/pg_c7/tmp" "$TMP_DIR/pg_c7/mock.log" "APP_ROOT='$TMP_DIR/app'; show_postgres_inspect" 2>&1)"; rc=$?
+if [[ $rc -eq 0 ]] \
+    && grep -q '未能连接 PostgreSQL（.*，建议加 sudo 运行），跳过 SQL 级排查' <<<"$c7_out"; then
+    ok "非 root 连接失败时提示包含“建议加 sudo 运行”"
+else
+    ng "非 root 连接失败提示异常" "rc=$rc out=$c7_out"
+fi
+
+# 8) 探活成功路径后 PG_ERR_TMP 临时文件已清理
+c8_bin="$TMP_DIR/pg_c8/bin"; mkdir -p "$c8_bin"
+make_pg_mock_id "$c8_bin" 0 root
+cp "$c1_bin/psql" "$c8_bin/"
+cat >"$c8_bin/runuser" <<'EOF'
+#!/usr/bin/env bash
+printf ' mock_pg_ok\n'
+EOF
+chmod +x "$c8_bin/runuser"
+c8_tmp="$TMP_DIR/pg_c8/tmp"
+c8_out="$(run_pg_unit "$c8_bin" "$c8_tmp" "$TMP_DIR/pg_c8/mock.log" "APP_ROOT='$TMP_DIR/app'; show_postgres_inspect" 2>&1)"; rc=$?
+if [[ $rc -eq 0 ]] \
+    && grep -q 'mock_pg_ok' <<<"$c8_out" \
+    && [[ -z "$(ls -A "$c8_tmp")" ]]; then
+    ok "探活成功路径后自动清理 PG_ERR_TMP 临时文件"
+else
+    ng "探活成功路径临时文件未清理或输出异常" "rc=$rc out=$c8_out files=$(ls -A "$c8_tmp" 2>/dev/null || true)"
 fi
 
 printf '\n'

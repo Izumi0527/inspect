@@ -10,7 +10,12 @@ readonly PG_CONTAINER="inspect-postgres-prod" PG_STMT_TIMEOUT_MS=10000
 TOP_N="$DEFAULT_TOP" MIN_SIZE="$DEFAULT_MIN_SIZE" RECENT_HOURS="$DEFAULT_RECENT_HOURS"
 RECENT_MIN_SIZE="$DEFAULT_RECENT_MIN_SIZE" SCAN_ROOT="$DEFAULT_SCAN_ROOT" APP_ROOT="$DEFAULT_APP_ROOT"
 WATCH_SEC="$DEFAULT_WATCH_SEC" SKIP_DB=false NO_COLOR=false OUTPUT_FILE=""
-C_BOLD="" C_CYAN="" C_YELLOW="" C_GREEN="" C_RESET=""
+C_BOLD="" C_CYAN="" C_YELLOW="" C_GREEN="" C_RESET="" PG_ERR_TMP=""
+
+cleanup_tmp() { [[ -n "${PG_ERR_TMP:-}" ]] && rm -f -- "$PG_ERR_TMP" || true; }
+trap cleanup_tmp EXIT
+trap 'cleanup_tmp; exit 130' INT
+trap 'cleanup_tmp; exit 143' TERM
 
 init_colors() {
     [[ "$NO_COLOR" == true || ! -t 1 ]] && return 0
@@ -201,21 +206,36 @@ resolve_pg_db_name() {
 }
 
 run_pg_query() {
-    local db="$1" sql="$2"
+    local db="$1" sql="$2" err_file="${3:-/dev/null}"
     local opts="-c default_transaction_read_only=on -c statement_timeout=${PG_STMT_TIMEOUT_MS}"
+    local safe_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/bin:/usr/bin"
     if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$PG_CONTAINER"; then
         docker exec -e "PGOPTIONS=${opts}" "$PG_CONTAINER" \
-            sh -c 'exec psql -U "${POSTGRES_USER:-inspect_user}" -d "$1" -X --pset=pager=off -c "$2"' _ "$db" "$sql" 2>/dev/null
+            sh -c 'exec psql -U "${POSTGRES_USER:-inspect_user}" -d "$1" -X --pset=pager=off -c "$2"' _ "$db" "$sql" 2>"$err_file"
         return $?
     fi
     if id postgres >/dev/null 2>&1 && command -v psql >/dev/null 2>&1; then
         if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
-            su -s /bin/sh postgres -c 'PGOPTIONS="$1" exec psql -d "$2" -X --pset=pager=off -c "$3"' _ "$opts" "$db" "$sql" 2>/dev/null
+            (
+                cd / || exit 1
+                if command -v runuser >/dev/null 2>&1; then
+                    runuser -u postgres -- env -i "PATH=${safe_path}" "PGOPTIONS=${opts}" psql -d "$db" -X --pset=pager=off -c "$sql"
+                elif command -v sudo >/dev/null 2>&1; then
+                    sudo -u postgres -- env -i "PATH=${safe_path}" "PGOPTIONS=${opts}" psql -d "$db" -X --pset=pager=off -c "$sql"
+                else
+                    printf '%s\n' "$sql" | env -i "PATH=${safe_path}" "PGOPTIONS=${opts}" "PGDATABASE=${db}" su -s /bin/sh postgres -c 'exec psql -X --pset=pager=off -f -'
+                fi
+            ) 2>"$err_file"
+        elif [[ "$(id -un 2>/dev/null || true)" == "postgres" ]]; then
+            ( cd / && env -i "PATH=${safe_path}" "PGOPTIONS=${opts}" psql -d "$db" -X --pset=pager=off -c "$sql" ) 2>"$err_file"
+        elif command -v sudo >/dev/null 2>&1 && sudo -n -u postgres true 2>/dev/null; then
+            ( cd / && sudo -n -u postgres -- env -i "PATH=${safe_path}" "PGOPTIONS=${opts}" psql -d "$db" -X --pset=pager=off -c "$sql" ) 2>"$err_file"
         else
-            PGOPTIONS="$opts" psql -U postgres -d "$db" -X --pset=pager=off -c "$sql" 2>/dev/null
+            env -i "PATH=${safe_path}" "PGOPTIONS=${opts}" psql -U postgres -d "$db" -X --pset=pager=off -c "$sql" 2>"$err_file"
         fi
         return $?
     fi
+    printf '%s\n' "未检测到本机 psql 或 postgres 用户" >"$err_file"
     return 1
 }
 
@@ -227,12 +247,21 @@ show_postgres_inspect() {
         du -sh -- "$PG_HOST_DIR" 2>/dev/null || true
         find "$PG_HOST_DIR" -maxdepth 3 -type d \( -name base -o -name pg_wal -o -name log \) -exec du -sh -- {} + 2>/dev/null || true
     fi
-    local db; db="$(resolve_pg_db_name)"
+    local db err_file="" err_hint="" suffix=""
+    db="$(resolve_pg_db_name)"
     printf '\n[数据库只读统计 (目标库: %s)]\n' "$db"
-    if ! run_pg_query "$db" "SELECT datname, pg_size_pretty(pg_database_size(datname)) AS size FROM pg_database ORDER BY pg_database_size(datname) DESC;"; then
-        warn_msg "未能连接 PostgreSQL（未运行或权限不足），跳过 SQL 级排查"
+    err_file="$(mktemp 2>/dev/null || true)"
+    PG_ERR_TMP="$err_file"
+    if ! run_pg_query "$db" "SELECT datname, pg_size_pretty(pg_database_size(datname)) AS size FROM pg_database ORDER BY pg_database_size(datname) DESC;" "${err_file:-/dev/null}"; then
+        if [[ -n "$err_file" && -r "$err_file" ]]; then
+            err_hint="$(awk '{ gsub(/\033\[[0-9;?]*[A-Za-z]/, "") } 1' <"$err_file" 2>/dev/null | tr -d '\000-\010\013-\037\177' | awk 'NF { gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print substr($0, 1, 160); exit }' || true)"
+        fi
+        cleanup_tmp; PG_ERR_TMP=""
+        [[ "${EUID:-$(id -u)}" -ne 0 ]] && suffix="，建议加 sudo 运行"
+        warn_msg "未能连接 PostgreSQL（${err_hint:-未运行或权限不足}${suffix}），跳过 SQL 级排查"
         return 0
     fi
+    cleanup_tmp; PG_ERR_TMP=""
     run_pg_query "$db" "SELECT relname AS table, pg_size_pretty(pg_total_relation_size(relid)) AS total, pg_size_pretty(pg_relation_size(relid)) AS heap, pg_size_pretty(pg_indexes_size(relid)) AS idx, n_dead_tup, last_autovacuum FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 15;" || true
     if run_pg_query "$db" "SELECT 1 FROM pg_extension WHERE extname='timescaledb';" | grep -q '1'; then
         run_pg_query "$db" "SELECT hypertable_name, num_chunks, compression_enabled, pg_size_pretty(hypertable_size(format('%I.%I', hypertable_schema, hypertable_name)::regclass)) AS total_size FROM timescaledb_information.hypertables ORDER BY hypertable_size(format('%I.%I', hypertable_schema, hypertable_name)::regclass) DESC;" || true
