@@ -58,48 +58,123 @@ describe('总览大屏大规模降维升级 (Task 9)', () => {
     jest.restoreAllMocks()
   })
 
-  it('HealthDistributionBar 渲染 5 档分布并点击色段跳转设备监控过滤状态', async () => {
+  it('HealthDistributionBar 渲染健康率、5 档微指标砖及色段按钮下钻设备监控', async () => {
     const user = userEvent.setup()
     const onSelectBucket = jest.fn()
     render(
       <HealthDistributionBar
         distribution={{ normal: 10, elevated: 3, overloaded: 2, offline: 1, maintenance: 1 }}
+        activeAlertCount={2}
+        canReadAlerts
         onSelectBucket={onSelectBucket}
       />
     )
 
     expect(screen.getByText('全网健康与负载分布')).toBeInTheDocument()
+    expect(screen.getByText('纳管 17 台')).toBeInTheDocument()
+    expect(screen.getByText('59%')).toBeInTheDocument()
+    expect(screen.getByText('健康率')).toBeInTheDocument()
+    expect(screen.getByText('活跃告警 2')).toBeInTheDocument()
+    expect(screen.queryByText(/点击色段下钻设备监控/)).not.toBeInTheDocument()
+
     await user.click(screen.getByRole('button', { name: '过载 2 台' }))
     expect(onSelectBucket).toHaveBeenCalledWith('critical')
 
     await user.click(screen.getByRole('button', { name: '离线 1 台' }))
     expect(onSelectBucket).toHaveBeenCalledWith('offline')
+
+    await user.click(screen.getByText('负载偏高'))
+    expect(onSelectBucket).toHaveBeenCalledWith('warning')
   })
 
-  it('GroupHealthStrip 点击分组卡片回调聚焦该分组', async () => {
+  it('HealthDistributionBar 在单台设备与 compact 模式下渲染 5 档等宽微指标砖', () => {
+    render(
+      <HealthDistributionBar
+        distribution={{ normal: 1, elevated: 0, overloaded: 0, offline: 0, maintenance: 0 }}
+        compact
+      />
+    )
+
+    expect(screen.getByText('纳管 1 台')).toBeInTheDocument()
+    expect(screen.getAllByText('100%')).toHaveLength(2)
+    for (const label of ['正常', '负载偏高', '过载', '离线', '维护中']) {
+      expect(screen.getByText(label)).toBeInTheDocument()
+    }
+  })
+
+  it('GroupHealthStrip 支持单分组全宽指标卡、多分组聚焦/重置及 compact 胶囊模式', async () => {
     const user = userEvent.setup()
     const onSelectGroup = jest.fn()
-    render(
+    const singleGroup = [
+      {
+        group_id: 7,
+        group_name: '核心骨干网',
+        total_devices: 8,
+        online_devices: 7,
+        offline_devices: 1,
+        warning_devices: 0,
+        max_cpu: 72.5,
+        max_memory: 64.0,
+      },
+    ]
+
+    const { rerender } = render(
       <GroupHealthStrip
         activeGroupId={null}
         onSelectGroup={onSelectGroup}
+        groups={singleGroup}
+      />
+    )
+
+    expect(screen.getByText('分组健康速览')).toBeInTheDocument()
+    expect(screen.getByText('1 组')).toBeInTheDocument()
+    expect(screen.getByText('在线 7/8')).toBeInTheDocument()
+    expect(screen.getByText('离线 1')).toBeInTheDocument()
+    expect(screen.getByText('峰值 CPU')).toBeInTheDocument()
+    expect(screen.getByText('72.5%')).toBeInTheDocument()
+    expect(screen.getByText('内存')).toBeInTheDocument()
+    expect(screen.getByText('64.0%')).toBeInTheDocument()
+
+    await user.click(screen.getByText('核心骨干网'))
+    expect(onSelectGroup).toHaveBeenCalledWith(7)
+
+    rerender(
+      <GroupHealthStrip
+        activeGroupId={7}
+        onSelectGroup={onSelectGroup}
         groups={[
+          ...singleGroup,
           {
-            group_id: 7,
-            group_name: '核心骨干网',
-            total_devices: 8,
-            online_devices: 7,
-            offline_devices: 1,
+            group_id: 8,
+            group_name: '汇聚接入层',
+            total_devices: 4,
+            online_devices: 4,
+            offline_devices: 0,
             warning_devices: 0,
-            max_cpu: 72.5,
-            max_memory: 64.0,
+            max_cpu: 35.0,
+            max_memory: 42.0,
           },
         ]}
       />
     )
 
+    expect(screen.getByText('2 组')).toBeInTheDocument()
+    expect(screen.getByText('汇聚接入层')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重置为全部分组' }))
+    expect(onSelectGroup).toHaveBeenCalledWith(null)
+
+    rerender(
+      <GroupHealthStrip
+        activeGroupId={7}
+        onSelectGroup={onSelectGroup}
+        groups={singleGroup}
+        compact
+      />
+    )
+    expect(screen.getByText('分组速览')).toBeInTheDocument()
+    expect(screen.getByText('7/8')).toBeInTheDocument()
     await user.click(screen.getByText('核心骨干网'))
-    expect(onSelectGroup).toHaveBeenCalledWith(7)
+    expect(onSelectGroup).toHaveBeenCalledWith(null)
   })
 
   it('设备 >5 台默认展示全网聚合态势(Mean/P95/Max)，支持对比昨日同期与切换精选设备对比', async () => {
@@ -264,7 +339,7 @@ describe('总览大屏大规模降维升级 (Task 9)', () => {
     expect(container.querySelector('svg[aria-label="全网聚合态势图"]')).toBeNull()
   })
 
-  it('TemperatureChart 消费动态 Warn/Crit 双虚线与标注，移除硬编码 75，且多图十字游标联动', () => {
+  it('TemperatureChart 消费动态 Warn/Crit 阈值展示底部说明与标注，图内不绘制参考虚线且多图十字游标联动', () => {
     const tempData: TemperatureDataPoint[] = [
       { timestamp: '2026-11-20T12:00:00Z', devices: { 'SW-01': 68 } },
       { timestamp: '2026-11-20T12:05:00Z', devices: { 'SW-01': 72 } },
@@ -301,8 +376,9 @@ describe('总览大屏大规模降维升级 (Task 9)', () => {
     expect(screen.queryByText('75°C')).not.toBeInTheDocument()
     expect(screen.getAllByText('65°C').length).toBeGreaterThan(0)
     expect(screen.getAllByText('82°C').length).toBeGreaterThan(0)
-    expect(container.querySelector('[data-reference-line="temp-warn"]')).toBeInTheDocument()
-    expect(container.querySelector('[data-reference-line="temp-crit"]')).toBeInTheDocument()
+    expect(container.querySelector('[data-reference-line="temp-warn"]')).toBeNull()
+    expect(container.querySelector('[data-reference-line="temp-crit"]')).toBeNull()
+    expect(container.querySelector('[data-reference-line]')).toBeNull()
     // 缺 alerts:read 时仅展示维护标注，不渲染 alert 标注
     expect(container.querySelector('[data-annotation-type="maintenance"]')).toBeInTheDocument()
     expect(container.querySelector('[data-annotation-type="alert"]')).not.toBeInTheDocument()

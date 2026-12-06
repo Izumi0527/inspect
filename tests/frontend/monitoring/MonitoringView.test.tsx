@@ -6,6 +6,7 @@ import { MonitoringView } from '@/features/monitoring/components/MonitoringView'
 import { useMonitoringV2 } from '@/features/monitoring/hooks/useMonitoringV2'
 import { getEngineHealth, getMonitoringTopN } from '@/features/monitoring/api/monitoring-hosts.api'
 import { getDeviceGroups } from '@/features/devices/api/devices.api'
+import { fetchNetworkTopology } from '@/features/dashboard/api/dashboard.api'
 import type { MonitoringDataEnvelope } from '@/features/monitoring/types'
 
 const mockReplace = jest.fn()
@@ -171,6 +172,11 @@ jest.mock('@/features/devices/api/devices.api', () => ({
   getDeviceGroups: jest.fn(),
 }))
 
+jest.mock('@/features/dashboard/api/dashboard.api', () => ({
+  fetchNetworkTopology: jest.fn(),
+  saveTopologyLayout: jest.fn(),
+}))
+
 jest.mock('@/features/monitoring/components/charts', () => ({
   SystemPerformanceChartWrapper: () => <div>SystemPerformanceChartWrapper</div>,
   TemperatureChartWrapper: () => <div>TemperatureChartWrapper</div>,
@@ -276,6 +282,43 @@ describe('MonitoringView 6-Tab 外壳、引擎健康浮层与值班投屏模式'
       metric: 'cpu',
       unit: '%',
       items: [],
+    })
+    ;(fetchNetworkTopology as jest.Mock).mockReset()
+    ;(fetchNetworkTopology as jest.Mock).mockResolvedValue({
+      nodes: [
+        {
+          id: 99,
+          name: 'Core-SW-99',
+          ip: '10.0.0.99',
+          deviceType: 'switch',
+          vendor: 'huawei',
+          model: 'S5700',
+          firmwareVersion: '',
+          status: 'online',
+          unmanagedNeighbors: 0,
+        },
+        {
+          id: 100,
+          name: 'Access-SW-01',
+          ip: '10.0.0.100',
+          deviceType: 'switch',
+          vendor: 'huawei',
+          model: 'S5700',
+          firmwareVersion: '',
+          status: 'online',
+          unmanagedNeighbors: 0,
+        },
+      ],
+      links: [
+        {
+          id: '99-100',
+          source: 99,
+          target: 100,
+          sourcePort: 'GE0/0/1',
+          targetPort: 'GE0/0/24',
+          bidirectional: true,
+        },
+      ],
     })
   })
 
@@ -407,11 +450,31 @@ describe('MonitoringView 6-Tab 外壳、引擎健康浮层与值班投屏模式'
       expect(screen.queryByText(legacyTitle)).not.toBeInTheDocument()
     }
 
+    expect(screen.getByTestId('kiosk-topology-stage')).toBeInTheDocument()
+    const coreNode = await screen.findByRole('button', { name: '设备节点 Core-SW-99' })
+    expect(coreNode).toBeInTheDocument()
+    expect(screen.queryByText(/拖动空白处平移/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/交换机层级：/)).not.toBeInTheDocument()
+
+    await user.click(coreNode)
+    expect(screen.getByRole('dialog', { name: '设备监控详情抽屉' })).toHaveTextContent('99')
+
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => {
       expect(screen.queryByTestId('monitoring-kiosk-view')).not.toBeInTheDocument()
     })
     expect(screen.getByRole('tab', { name: '监控方案' })).toBeInTheDocument()
+  })
+
+  it('缺少 devices:read 权限进入值班投屏时不请求拓扑并展示无拓扑查看权限', async () => {
+    const user = userEvent.setup()
+    mockedPermissions = { 'devices:read': false }
+    renderView()
+
+    await user.click(screen.getByRole('button', { name: '值班投屏' }))
+    expect(screen.getByTestId('kiosk-topology-stage')).toBeInTheDocument()
+    expect(screen.getByText('无拓扑查看权限')).toBeInTheDocument()
+    expect(fetchNetworkTopology).not.toHaveBeenCalled()
   })
 
   it('正常总览大屏不再渲染 6 个均值卡片，并在 HealthDistributionBar 按 alerts:read 权限门控展示活跃告警徽标', () => {

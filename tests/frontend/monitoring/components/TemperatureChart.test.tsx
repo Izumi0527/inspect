@@ -68,6 +68,32 @@ describe('TemperatureChart 基本展示', () => {
     expect(screen.getByText('HOT').querySelector('span')).toHaveTextContent('[!]')
     expect(screen.getByText('COOL').querySelector('span')).toBeNull()
   })
+
+  it('传入动态阈值时不渲染图内参考虚线，保留底部阈值说明且 Y 轴按实际温度自动缩放', () => {
+    const data: TemperatureDataPoint[] = [
+      { timestamp: '2026-11-09T00:30:00Z', devices: { 'SW-01': 34 } },
+      { timestamp: '2026-11-09T00:35:00Z', devices: { 'SW-01': 36 } },
+    ]
+    const { container } = render(
+      <TemperatureChart data={data} timeRange="1h" warnThreshold={75} critThreshold={85} />
+    )
+
+    expect(container.querySelector('[data-reference-line]')).toBeNull()
+    expect(container.querySelector('[data-reference-line="temp-warn"]')).toBeNull()
+    expect(container.querySelector('[data-reference-line="temp-crit"]')).toBeNull()
+
+    const svgText = container.querySelector('svg')?.textContent ?? ''
+    expect(svgText).not.toContain('预警 75°C')
+    expect(svgText).not.toContain('严重 85°C')
+    expect(svgText).not.toContain('80.0°C')
+    expect(svgText).not.toContain('100.0°C')
+
+    expect(screen.getByText(/预警阈值:/)).toBeInTheDocument()
+    expect(screen.getByText('75°C')).toBeInTheDocument()
+    expect(screen.getByText(/严重阈值:/)).toBeInTheDocument()
+    expect(screen.getByText('85°C')).toBeInTheDocument()
+    expect(screen.getByText('超阈值警告')).toBeInTheDocument()
+  })
 })
 
 // 横轴是真实时间轴：与流量图、性能图同一断线口径，缺失不补 0℃

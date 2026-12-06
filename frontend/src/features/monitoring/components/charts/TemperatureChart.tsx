@@ -3,7 +3,6 @@ import { DEVICE_SERIES_COLORS } from '../../utils/monitoring'
 import { resolveTimeWindow } from '../../utils/timeSeries'
 import {
   TimeSeriesLineChart,
-  type ChartReferenceLine,
   type TimeSeriesLine,
 } from './TimeSeriesLineChart'
 import type { TemperatureDataPoint } from '../../types'
@@ -34,7 +33,7 @@ const formatCelsius = (value: number): string => `${value.toFixed(1)}°C`
 /**
  * 设备温度监控图
  *
- * 消费动态阈值（Warn/Crit）渲染双警戒虚线与事件标注点，彻底移除前端硬编码阈值。
+ * 消费动态阈值（Warn/Crit）展示底部阈值说明、图例及 Tooltip 超阈值 `[!]` 警告，图内不绘制预警/严重参考虚线。
  */
 export function TemperatureChart({
   data,
@@ -87,29 +86,6 @@ export function TemperatureChart({
     return { domain: timeWindow, lines: built }
   }, [data, timeRange])
 
-  const referenceLines = useMemo<ChartReferenceLine[]>(() => {
-    const refs: ChartReferenceLine[] = []
-    if (typeof effectiveWarn === 'number' && Number.isFinite(effectiveWarn)) {
-      refs.push({
-        key: 'temp-warn',
-        value: effectiveWarn,
-        label: `预警 ${effectiveWarn}°C`,
-        color: 'var(--warning)',
-        strokeDasharray: '5 4',
-      })
-    }
-    if (typeof effectiveCrit === 'number' && Number.isFinite(effectiveCrit)) {
-      refs.push({
-        key: 'temp-crit',
-        value: effectiveCrit,
-        label: `严重 ${effectiveCrit}°C`,
-        color: 'var(--danger)',
-        strokeDasharray: '4 3',
-      })
-    }
-    return refs
-  }, [effectiveWarn, effectiveCrit])
-
   const alertLimit = effectiveWarn ?? effectiveCrit
   const formatTooltipValue = (value: number): string =>
     alertLimit !== undefined && value >= alertLimit
@@ -133,7 +109,6 @@ export function TemperatureChart({
         height={height}
         formatValue={formatCelsius}
         formatTooltipValue={formatTooltipValue}
-        referenceLines={referenceLines}
         annotations={annotations}
         canReadAlerts={canReadAlerts}
         ariaLabel="设备温度监控图"

@@ -168,7 +168,7 @@ describe('PerformanceSection（系统性能趋势卡片）', () => {
     expect(await screen.findByLabelText('全网聚合态势图')).toBeInTheDocument()
   })
 
-  it('即使传入 thresholds，全网聚合态势与精选设备对比也不渲染阈值警示线，而设备温度监控保留阈值参考线', async () => {
+  it('即使传入 thresholds，全网聚合态势、精选设备对比与设备温度监控均不渲染阈值警示虚线', async () => {
     const thresholds: ThresholdSummary = {
       cpu: { warn: 80, crit: 90 },
       memory: { warn: 85, crit: 90 },
@@ -209,9 +209,12 @@ describe('PerformanceSection（系统性能趋势卡片）', () => {
     await screen.findByLabelText('系统性能趋势图')
     await screen.findByLabelText('设备温度监控图')
 
-    // 温度图仍保留 temp-warn / temp-crit 参考线
-    expect(container.querySelector('[data-reference-line="temp-warn"]')).toBeInTheDocument()
-    expect(container.querySelector('[data-reference-line="temp-crit"]')).toBeInTheDocument()
+    // 温度图不渲染 temp-warn / temp-crit 参考虚线，但保留底部阈值文字说明
+    expect(container.querySelector('[data-reference-line="temp-warn"]')).toBeNull()
+    expect(container.querySelector('[data-reference-line="temp-crit"]')).toBeNull()
+    expect(container.querySelector('[data-reference-line]')).toBeNull()
+    expect(screen.getByText('68°C')).toBeInTheDocument()
+    expect(screen.getByText('82°C')).toBeInTheDocument()
     // 系统性能趋势（精选设备对比）不渲染 CPU/内存/严重 阈值警示线
     expect(container.querySelector('[data-reference-line^="cpu-"]')).toBeNull()
     expect(container.querySelector('[data-reference-line^="memory-"]')).toBeNull()

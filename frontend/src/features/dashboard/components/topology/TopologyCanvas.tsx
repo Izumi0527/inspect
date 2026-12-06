@@ -25,6 +25,7 @@ interface TopologyCanvasProps {
   viewport: TopologyViewport | null
   onViewportChange: (viewport: TopologyViewport | null) => void
   canEdit: boolean
+  minimal?: boolean
   onNodeMove: (id: number, point: TopologyPoint) => void
 }
 
@@ -76,6 +77,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
   viewport,
   onViewportChange,
   canEdit,
+  minimal = false,
   onNodeMove,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null)
@@ -97,9 +99,9 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     return new Map(topology.links.map((link) => [link.id, { source: next(link.source), target: next(link.target) }]))
   }, [topology.links])
 
-  // 包围盒：所有节点 + 左侧层级标签
+  // 包围盒：所有节点（标准模式额外保留左侧层级标签槽）
   const bounds = useMemo(() => {
-    let minX = -TIER_LABEL_GUTTER
+    let minX = minimal ? Infinity : -TIER_LABEL_GUTTER
     let minY = Infinity
     let maxX = -Infinity
     let maxY = -Infinity
@@ -111,7 +113,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     }
     if (!Number.isFinite(minY)) return { minX: 0, minY: 0, width: 1, height: 1 }
     return { minX, minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) }
-  }, [positions])
+  }, [positions, minimal])
 
   const fitViewport = useMemo<TopologyViewport>(() => {
     const k = clampZoom(
@@ -305,30 +307,31 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           data-testid="topology-viewport"
           transform={`translate(${effective.x}, ${effective.y}) scale(${effective.k})`}
         >
-          {autoLayout.tiers.map((band, index) => (
-            <g key={band.tier}>
-              {index > 0 && (
-                <line
-                  x1={-TIER_LABEL_GUTTER}
-                  x2={autoLayout.width + 24}
-                  y1={band.y - GAP_Y / 2}
-                  y2={band.y - GAP_Y / 2}
-                  strokeDasharray="4 6"
-                  className="stroke-border"
-                />
-              )}
-              <text
-                data-testid="topology-tier-label"
-                x={-16}
-                y={band.y + NODE_H / 2}
-                textAnchor="end"
-                dominantBaseline="central"
-                className="fill-muted-foreground text-[11px] font-medium"
-              >
-                {band.label}
-              </text>
-            </g>
-          ))}
+          {!minimal &&
+            autoLayout.tiers.map((band, index) => (
+              <g key={band.tier}>
+                {index > 0 && (
+                  <line
+                    x1={-TIER_LABEL_GUTTER}
+                    x2={autoLayout.width + 24}
+                    y1={band.y - GAP_Y / 2}
+                    y2={band.y - GAP_Y / 2}
+                    strokeDasharray="4 6"
+                    className="stroke-border"
+                  />
+                )}
+                <text
+                  data-testid="topology-tier-label"
+                  x={-16}
+                  y={band.y + NODE_H / 2}
+                  textAnchor="end"
+                  dominantBaseline="central"
+                  className="fill-muted-foreground text-[11px] font-medium"
+                >
+                  {band.label}
+                </text>
+              </g>
+            ))}
 
           <g data-testid="topology-links-layer">
             {linkGeometries.map(({ link, geometry }) => (
@@ -354,6 +357,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                   position={position}
                   selected={node.id === selectedId}
                   draggable={canEdit}
+                  minimal={minimal}
                   onSelect={handleSelect}
                   onDragStart={startNodeDrag}
                 />
@@ -362,14 +366,18 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           </g>
 
           <g data-testid="topology-ports-layer">
-            {linkGeometries.map(({ link, geometry }) => (
-              <TopologyLinkPorts
-                key={link.id}
-                link={link}
-                geometry={geometry}
-                highlighted={isHighlighted(link)}
-              />
-            ))}
+            {linkGeometries.map(({ link, geometry }) => {
+              const highlighted = isHighlighted(link)
+              if (minimal && !highlighted) return null
+              return (
+                <TopologyLinkPorts
+                  key={link.id}
+                  link={link}
+                  geometry={geometry}
+                  highlighted={highlighted}
+                />
+              )
+            })}
           </g>
         </g>
       </svg>

@@ -17,6 +17,7 @@ interface TopologyNodeViewProps {
   position: TopologyPoint
   selected: boolean
   draggable: boolean
+  minimal?: boolean
   onSelect: (id: number) => void
   onDragStart: (id: number, event: React.PointerEvent<SVGGElement>) => void
 }
@@ -36,6 +37,7 @@ export const TopologyNodeView: React.FC<TopologyNodeViewProps> = ({
   position,
   selected,
   draggable,
+  minimal = false,
   onSelect,
   onDragStart,
 }) => {
@@ -77,7 +79,7 @@ export const TopologyNodeView: React.FC<TopologyNodeViewProps> = ({
       />
       <rect
         x={24}
-        y={10}
+        y={minimal ? 13 : 10}
         width={48}
         height={38}
         rx={10}
@@ -85,30 +87,32 @@ export const TopologyNodeView: React.FC<TopologyNodeViewProps> = ({
       />
       <Icon
         x={(NODE_W - ICON_SIZE) / 2}
-        y={13}
+        y={minimal ? 16 : 13}
         width={ICON_SIZE}
         height={ICON_SIZE}
         strokeWidth={visualMeta.strokeWidth}
         className={cn('transition-transform duration-300 group-hover:scale-110', visualMeta.iconClassName)}
         aria-hidden
       />
-      <circle cx={NODE_W - 12} cy={12} r={4} className={statusMeta.dotClassName} />
+      <circle cx={NODE_W - 12} cy={12} r={minimal ? 4.5 : 4} className={statusMeta.dotClassName} />
       <text
         x={NODE_W / 2}
-        y={62}
+        y={minimal ? 71 : 62}
         textAnchor="middle"
         className="fill-foreground text-[11px] font-semibold"
       >
         {truncateLabel(node.name)}
       </text>
-      <text
-        x={NODE_W / 2}
-        y={78}
-        textAnchor="middle"
-        className="fill-muted-foreground text-[10px]"
-      >
-        {visualMeta.subtitle}
-      </text>
+      {!minimal && (
+        <text
+          x={NODE_W / 2}
+          y={78}
+          textAnchor="middle"
+          className="fill-muted-foreground text-[10px]"
+        >
+          {visualMeta.subtitle}
+        </text>
+      )}
       <title>{`${node.name} (${node.ip}) · ${typeLabel}${roleLabel ? ` · ${roleLabel}` : ''} · ${statusMeta.label}`}</title>
     </g>
   )

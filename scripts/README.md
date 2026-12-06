@@ -53,13 +53,13 @@ curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/
   | sudo bash -s -- --domain inspect.example.com --yes
 
 # 国内镜像加速拉取脚本并锁定到指定 Release 版本，同时将数据（数据库/备份/报告/日志）挂载到已有数据盘 /data（指定 --version 可跳过 GitHub API 查询）
-curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.38/scripts/inspect-installer.sh \
-  | sudo bash -s -- --domain inspect.example.com --version v1.1.38 \
+curl -fsSL --connect-timeout 15 --max-time 60 https://ghfast.top/https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.39/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.39 \
     --data-dir /data --yes
 
 # 如需仅将 PostgreSQL 挂载到独立裸盘，可使用 --pg-data-disk /dev/sdb（与 --data-dir 互斥）
-curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.38/scripts/inspect-installer.sh \
-  | sudo bash -s -- --domain inspect.example.com --version v1.1.38 \
+curl -fsSL --connect-timeout 15 --max-time 60 https://raw.githubusercontent.com/Izumi0527/inspect/refs/tags/v1.1.39/scripts/inspect-installer.sh \
+  | sudo bash -s -- --domain inspect.example.com --version v1.1.39 \
     --pg-data-disk /dev/sdb --yes
 ```
 

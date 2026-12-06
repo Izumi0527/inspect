@@ -93,6 +93,12 @@ export function MonitoringView() {
   }
 
   const activeAlertCount = resolveActiveAlertCount(page.data)
+  const dist = page.data.healthDistribution
+  const hasHealthDist = Boolean(
+    dist &&
+      dist.normal + dist.elevated + dist.overloaded + dist.offline + dist.maintenance > 0
+  )
+  const hasGroups = Boolean(page.data.groupSummaries && page.data.groupSummaries.length > 0)
   const activeGroupName =
     page.activeGroupId !== null && page.activeGroupId > 0
       ? (page.data.groupSummaries?.find((g) => g.group_id === page.activeGroupId)?.group_name ??
@@ -145,18 +151,43 @@ export function MonitoringView() {
                 </div>
               )}
 
-              <HealthDistributionBar
-                distribution={page.data.healthDistribution}
-                activeAlertCount={activeAlertCount}
-                canReadAlerts={page.canReadAlerts}
-                onSelectBucket={(status) => page.navigateToHostsWithStatus(status)}
-              />
-
-              <GroupHealthStrip
-                groups={page.data.groupSummaries}
-                activeGroupId={page.activeGroupId}
-                onSelectGroup={(gid) => page.setActiveGroupId(gid)}
-              />
+              {hasHealthDist && hasGroups ? (
+                <div className="grid grid-cols-1 items-stretch gap-4 xl:grid-cols-12">
+                  <div className="min-w-0 xl:col-span-7">
+                    <HealthDistributionBar
+                      distribution={page.data.healthDistribution}
+                      activeAlertCount={activeAlertCount}
+                      canReadAlerts={page.canReadAlerts}
+                      onSelectBucket={(status) => page.navigateToHostsWithStatus(status)}
+                    />
+                  </div>
+                  <div className="min-w-0 xl:col-span-5">
+                    <GroupHealthStrip
+                      groups={page.data.groupSummaries}
+                      activeGroupId={page.activeGroupId}
+                      onSelectGroup={(gid) => page.setActiveGroupId(gid)}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {hasHealthDist && (
+                    <HealthDistributionBar
+                      distribution={page.data.healthDistribution}
+                      activeAlertCount={activeAlertCount}
+                      canReadAlerts={page.canReadAlerts}
+                      onSelectBucket={(status) => page.navigateToHostsWithStatus(status)}
+                    />
+                  )}
+                  {hasGroups && (
+                    <GroupHealthStrip
+                      groups={page.data.groupSummaries}
+                      activeGroupId={page.activeGroupId}
+                      onSelectGroup={(gid) => page.setActiveGroupId(gid)}
+                    />
+                  )}
+                </>
+              )}
 
               <PerformanceSection
                 sectionRef={chartsRef}

@@ -509,4 +509,91 @@ describe('NetworkTopologyGraph', () => {
     expect(legend).toHaveTextContent('汇聚')
     expect(legend).toHaveTextContent('接入')
   })
+
+  it('minimal 模式下隐藏冗余文字、图例、分层标签与默认端口胶囊，并去掉左侧留白使拓扑居中', () => {
+    const threeTierSwitches: NetworkTopology = {
+      nodes: [
+        node({ id: 1, name: '核心交换机-01' }),
+        node({ id: 2, name: '汇聚交换机-01' }),
+        node({ id: 3, name: '接入交换机-01' }),
+      ],
+      links: [
+        { id: '1-2', source: 1, target: 2, sourcePort: 'XGE0/0/1', targetPort: 'XGE0/0/1', bidirectional: true },
+        { id: '2-3', source: 2, target: 3, sourcePort: 'GE0/0/1', targetPort: 'GE0/0/49', bidirectional: true },
+      ],
+    }
+
+    const { container } = render(<NetworkTopologyGraph topology={threeTierSwitches} minimal />)
+
+    expect(screen.queryByText(/拖动空白处平移/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '自动布局' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '保存布局' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('topology-role-legend')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('topology-tier-label')).not.toBeInTheDocument()
+    expect(container.querySelectorAll('[data-testid="topology-link-port"]')).toHaveLength(0)
+
+    const coreNode = screen.getByRole('button', { name: '设备节点 核心交换机-01' })
+    const coreTexts = Array.from(coreNode.querySelectorAll('text')).map((el) => el.textContent)
+    expect(coreTexts).toEqual(['核心交换机-01'])
+    expect(coreNode.querySelector('text')).toHaveAttribute('y', '71')
+    expect(coreNode.querySelector('circle[cx="84"][cy="12"]')).toHaveAttribute('r', '4.5')
+    expect(coreNode.querySelector('title')?.textContent).toContain('核心交换机-01 (10.0.0.1)')
+    expect(screen.getByRole('button', { name: '放大' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '缩小' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '适应画布' })).toBeInTheDocument()
+
+    // 外层紧凑布局 gap-0
+    expect(container.firstElementChild).toHaveClass('gap-0')
+
+    // 去掉左侧 TIER_LABEL_GUTTER 后，节点包围盒在 800px 兜底宽度中真正水平居中（中心 = 400）
+    const viewport = screen.getByTestId('topology-viewport')
+    const vpTranslate = parseTranslate(viewport.getAttribute('transform'))
+    const vpScale = parseScale(viewport.getAttribute('transform'))
+    const nodeXs = screen
+      .getAllByRole('button', { name: /设备节点/ })
+      .map((el) => parseTranslate(el.getAttribute('transform')).x)
+    const boxCenter = ((Math.min(...nodeXs) + Math.max(...nodeXs) + 96) / 2) * vpScale + vpTranslate.x
+    expect(boxCenter).toBeCloseTo(400)
+  })
+
+  it('minimal 模式下无链路时不渲染 EmptyLinksHint', () => {
+    render(
+      <NetworkTopologyGraph
+        minimal
+        topology={{ nodes: [node({ id: 1, lldpStatus: 'mib_unreachable' }), node({ id: 2 })], links: [] }}
+      />
+    )
+
+    expect(screen.getAllByRole('button', { name: /设备节点/ })).toHaveLength(2)
+    expect(screen.queryByTestId('topology-empty-hint')).not.toBeInTheDocument()
+    expect(screen.queryByText(/尚未发现 LLDP 链路/)).not.toBeInTheDocument()
+  })
+
+  it('minimal 模式下点击节点触发 onSelectNode、不显示底部详情表，仅高亮关联链路端口胶囊', () => {
+    const onSelectNode = jest.fn()
+    const { container } = render(
+      <NetworkTopologyGraph topology={threeNodeTopology} minimal onSelectNode={onSelectNode} />
+    )
+
+    expect(container.querySelectorAll('[data-testid="topology-link-port"]')).toHaveLength(0)
+
+    const accNode = screen.getByRole('button', { name: /设备节点 acc-1/ })
+    fireEvent.click(accNode)
+
+    expect(onSelectNode).toHaveBeenCalledTimes(1)
+    expect(onSelectNode).toHaveBeenCalledWith(2)
+    expect(screen.queryByTestId('topology-node-detail')).not.toBeInTheDocument()
+
+    const visiblePorts = Array.from(container.querySelectorAll('[data-testid="topology-link-port"]')).map(
+      (el) => el.textContent
+    )
+    expect(visiblePorts).toEqual(expect.arrayContaining(['GE0/0/1', 'GE0/0/24']))
+    expect(visiblePorts).toHaveLength(2)
+
+    // 再次点击同一节点仍通知外部回调，同时取消内部高亮
+    fireEvent.click(accNode)
+    expect(onSelectNode).toHaveBeenCalledTimes(2)
+    expect(onSelectNode).toHaveBeenLastCalledWith(2)
+    expect(container.querySelectorAll('[data-testid="topology-link-port"]')).toHaveLength(0)
+  })
 })

@@ -20,12 +20,16 @@ interface NetworkTopologyGraphProps {
   // 有 devices:update 的用户可拖动节点并保存共享布局；其他人只能平移缩放
   canEditLayout?: boolean
   focusDeviceId?: number | null
+  minimal?: boolean
+  onSelectNode?: (nodeId: number) => void
 }
 
 export const NetworkTopologyGraph: React.FC<NetworkTopologyGraphProps> = ({
   topology,
   canEditLayout = false,
   focusDeviceId = null,
+  minimal = false,
+  onSelectNode,
 }) => {
   const layoutState = useTopologyLayoutState(topology)
   const roles = useMemo(() => inferNodeRoles(topology), [topology])
@@ -76,7 +80,10 @@ export const NetworkTopologyGraph: React.FC<NetworkTopologyGraphProps> = ({
     return null
   }
 
-  const toggleSelect = (id: number) => setSelectedId((current) => (current === id ? null : id))
+  const toggleSelect = (id: number) => {
+    setSelectedId((current) => (current === id ? null : id))
+    onSelectNode?.(id)
+  }
 
   const handleSave = async () => {
     try {
@@ -94,43 +101,45 @@ export const NetworkTopologyGraph: React.FC<NetworkTopologyGraphProps> = ({
       : '自动分层布局'
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      {topology.links.length === 0 && <EmptyLinksHint nodes={topology.nodes} />}
+    <div className={cn('flex min-h-0 flex-1 flex-col', minimal ? 'gap-0' : 'gap-3')}>
+      {!minimal && topology.links.length === 0 && <EmptyLinksHint nodes={topology.nodes} />}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>
-          拖动空白处平移 · 滚轮缩放
-          {canEditLayout ? ' · 拖动节点调整位置' : ''}
-          <span className="ml-2 text-muted-foreground/70">{savedHint}</span>
-        </span>
-        <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              layoutState.resetLayout()
-              layoutState.setViewport(null)
-            }}
-          >
-            <LayoutGrid className="mr-1 h-3.5 w-3.5" />
-            自动布局
-          </Button>
-          {canEditLayout && (
+      {!minimal && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>
+            拖动空白处平移 · 滚轮缩放
+            {canEditLayout ? ' · 拖动节点调整位置' : ''}
+            <span className="ml-2 text-muted-foreground/70">{savedHint}</span>
+          </span>
+          <div className="flex items-center gap-1.5">
             <Button
               type="button"
+              variant="outline"
               size="sm"
-              disabled={!layoutState.dirty || layoutState.saving}
-              onClick={handleSave}
+              onClick={() => {
+                layoutState.resetLayout()
+                layoutState.setViewport(null)
+              }}
             >
-              <Save className="mr-1 h-3.5 w-3.5" />
-              {layoutState.saving ? '保存中…' : '保存布局'}
+              <LayoutGrid className="mr-1 h-3.5 w-3.5" />
+              自动布局
             </Button>
-          )}
+            {canEditLayout && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={!layoutState.dirty || layoutState.saving}
+                onClick={handleSave}
+              >
+                <Save className="mr-1 h-3.5 w-3.5" />
+                {layoutState.saving ? '保存中…' : '保存布局'}
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
-      {switchLegendItems.length > 0 && (
+      {!minimal && switchLegendItems.length > 0 && (
         <div
           data-testid="topology-role-legend"
           className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground"
@@ -162,10 +171,11 @@ export const NetworkTopologyGraph: React.FC<NetworkTopologyGraphProps> = ({
         viewport={layoutState.viewport}
         onViewportChange={layoutState.setViewport}
         canEdit={canEditLayout}
+        minimal={minimal}
         onNodeMove={layoutState.moveNode}
       />
 
-      {selectedNode && (
+      {!minimal && selectedNode && (
         <TopologyNodeDetail
           node={selectedNode}
           role={roles.get(selectedNode.id)}
