@@ -196,6 +196,10 @@ remove_nginx() {
         dim "  未安装 Nginx，跳过"
         return 0
     fi
+    if [[ -f /etc/nginx/conf.d/inspect.conf ]]; then
+        info "  删除 /etc/nginx/conf.d/inspect.conf"
+        run rm -f /etc/nginx/conf.d/inspect.conf
+    fi
     if [[ -L /etc/nginx/sites-enabled/inspect ]]; then
         info "  删除 sites-enabled/inspect"
         run rm -f /etc/nginx/sites-enabled/inspect
@@ -222,8 +226,8 @@ remove_nginx() {
         warn "Nginx 配置校验未通过，已跳过 reload；请手工检查 nginx -t"
     fi
 
-    if [[ ! -e /etc/nginx/sites-enabled/default ]]; then
-        warn "Nginx 已无启用站点（部署脚本曾删除 default），如需恢复默认页请手工处理"
+    if [[ ! -e /etc/nginx/sites-enabled/default && ! -e /etc/nginx/conf.d/default.conf ]]; then
+        warn "Nginx 已无启用站点（部署脚本曾删除默认站点），如需恢复默认页请手工处理"
     fi
 }
 

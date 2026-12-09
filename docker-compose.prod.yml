@@ -208,7 +208,8 @@ services:
 
   # ===== Nginx 反向代理 =====
   nginx:
-    image: nginx:alpine
+    # 锁定已修复 2026-11 CVE-2026-123007 / CVE-2026-123633 等高危漏洞的官方稳定版
+    image: nginx:1.30.8-alpine
     container_name: inspect-nginx-prod
     ports:
       - "80:80"

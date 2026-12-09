@@ -14,6 +14,15 @@ import (
 	"github.com/your-org/inspect-system/backend-go/internal/ws"
 )
 
+const (
+	headerPermittedCrossDomainPolicies = "X-Permitted-Cross-Domain-Policies"
+	permittedCrossDomainPoliciesNone   = "none"
+	headerDownloadOptions              = "X-Download-Options"
+	downloadOptionsNoOpen              = "noopen"
+	headerContentSecurityPolicy        = "Content-Security-Policy"
+	apiContentSecurityPolicy           = "default-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
+
 func NewServer(
 	cfg config.Config,
 	logger *zap.Logger,
@@ -46,6 +55,7 @@ func NewServer(
 		e.HTTPErrorHandler = mw.ErrorHandler
 	}
 
+	e.Pre(responseSecurityHeaders())
 	e.Use(echomw.Recover())
 	e.Use(mw.RequestTracking)
 
@@ -186,4 +196,19 @@ func responseCompression() echo.MiddlewareFunc {
 			return strings.EqualFold(header.Get(echo.HeaderUpgrade), "websocket") || header.Get("Range") != ""
 		},
 	})
+}
+
+// responseSecurityHeaders 为所有后端 HTTP 响应统一补充安全响应头：
+// 1. X-Permitted-Cross-Domain-Policies: none 禁用 Adobe Flash / Acrobat 等插件的跨域策略文件加载；
+// 2. X-Download-Options: noopen 防止旧版 IE 在响应上下文中直接打开下载附件（覆盖直连、错误响应与 CORS 预检）；
+// 3. Content-Security-Policy 限制 API 响应的默认资源加载、插件、base-uri、表单提交与嵌套来源。
+func responseSecurityHeaders() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.Response().Header().Set(headerPermittedCrossDomainPolicies, permittedCrossDomainPoliciesNone)
+			c.Response().Header().Set(headerDownloadOptions, downloadOptionsNoOpen)
+			c.Response().Header().Set(headerContentSecurityPolicy, apiContentSecurityPolicy)
+			return next(c)
+		}
+	}
 }

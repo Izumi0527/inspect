@@ -44,6 +44,10 @@ main() {
     local PG_VERSION="${PG_VERSION:-16}"
     local PG_CONF_DIR="/etc/postgresql/${PG_VERSION}/main"
     local NODE_MAJOR="${NODE_MAJOR:-20}"
+    local NGINX_MIN_VERSION="${NGINX_MIN_VERSION:-1.30.8}"
+    local NGINX_APT_KEYRING="/usr/share/keyrings/nginx-archive-keyring.gpg"
+    local NGINX_APT_LIST="/etc/apt/sources.list.d/nginx.list"
+    local NGINX_APT_PREF="/etc/apt/preferences.d/99nginx"
 
     local BACKEND_UNIT="inspect-backend"
     local FRONTEND_UNIT="inspect-frontend"
@@ -90,6 +94,11 @@ main() {
     local BACKEND_UNIT_BAK=""
     local FRONTEND_UNIT_BAK=""
     local UNITS_MODIFIED=false
+    local NGINX_SITE_FILE="/etc/nginx/conf.d/inspect.conf"
+    local NGINX_LEGACY_SITE_AVAILABLE="/etc/nginx/sites-available/inspect"
+    local NGINX_LEGACY_SITE_ENABLED="/etc/nginx/sites-enabled/inspect"
+    local NGINX_SITE_BAK=""
+    local NGINX_MODIFIED=false
     local TEMP_DIRS=()
 
     # ==========================================
@@ -164,6 +173,9 @@ main() {
         fi
         if [[ -n "${FRONTEND_UNIT_BAK:-}" && -f "${FRONTEND_UNIT_BAK}" ]]; then
             rm -f "${FRONTEND_UNIT_BAK}" 2>/dev/null || true
+        fi
+        if [[ -n "${NGINX_SITE_BAK:-}" && -f "${NGINX_SITE_BAK}" ]]; then
+            rm -f "${NGINX_SITE_BAK}" 2>/dev/null || true
         fi
     }
 
@@ -1198,6 +1210,183 @@ UNITEOF
             | sed -E 's/^"version"[[:space:]]*:[[:space:]]*"([^"]*)"$/\1/' || true
     }
 
+    get_nginx_version() {
+        command -v nginx >/dev/null 2>&1 || return 0
+        local banner ver
+        banner="$(nginx -v 2>&1 || true)"
+        ver="${banner##*nginx/}"
+        ver="${ver%% *}"
+        if [[ "$ver" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            printf '%s\n' "$ver"
+        fi
+    }
+
+    verify_nginx_signing_key() {
+        local keyring="$1"
+        [[ -f "$keyring" ]] || return 1
+        local gpg_info
+        gpg_info="$(gpg --dry-run --quiet --no-keyring --import --import-options import-show "$keyring" 2>/dev/null || true)"
+        grep -qE '8540A6F18833A80E9C1653A42FD21310B49F6B46|9E9BE90EACBCDE69FE9B204CBCDCD8A38D88A2B3|573BFD6B3D8FBC641079A6ABABF5BD827BD9BF62' <<<"$gpg_info"
+    }
+
+    setup_nginx_official_repo() {
+        if [[ "${DRY_RUN:-false}" == true ]]; then
+            dim "[dry-run] 导入 nginx.org 官方签名密钥、配置稳定版 APT 源与 Pinning"
+            return 0
+        fi
+
+        if ! command -v gpg >/dev/null 2>&1 || ! command -v lsb_release >/dev/null 2>&1; then
+            DEBIAN_FRONTEND=noninteractive apt-get ${APT_OPTS} install -y -q gnupg2 ca-certificates lsb-release >/dev/null 2>&1 \
+                || return 1
+        fi
+
+        local tmp_key tmp_keyring
+        tmp_key="$(mktemp)"
+        tmp_keyring="$(mktemp)"
+        if ! curl -fsSL ${CURL_RETRY_OPTS} "https://nginx.org/keys/nginx_signing.key" -o "$tmp_key"; then
+            rm -f "$tmp_key" "$tmp_keyring" 2>/dev/null || true
+            return 1
+        fi
+        if ! gpg --dearmor --yes -o "$tmp_keyring" "$tmp_key" >/dev/null 2>&1; then
+            rm -f "$tmp_key" "$tmp_keyring" 2>/dev/null || true
+            return 1
+        fi
+        rm -f "$tmp_key" 2>/dev/null || true
+
+        if ! verify_nginx_signing_key "$tmp_keyring"; then
+            rm -f "$tmp_keyring" 2>/dev/null || true
+            warn "nginx.org 官方签名密钥指纹校验失败"
+            return 1
+        fi
+
+        mkdir -p "$(dirname "$NGINX_APT_KEYRING")" "$(dirname "$NGINX_APT_LIST")" "$(dirname "$NGINX_APT_PREF")"
+        mv -f "$tmp_keyring" "$NGINX_APT_KEYRING"
+        chmod 644 "$NGINX_APT_KEYRING"
+
+        local codename
+        codename="$(. /etc/os-release 2>/dev/null && printf '%s' "${VERSION_CODENAME:-}")"
+        [[ -n "$codename" ]] || codename="$(lsb_release -cs 2>/dev/null || echo noble)"
+
+        printf 'deb [signed-by=%s] https://nginx.org/packages/ubuntu %s nginx\n' \
+            "$NGINX_APT_KEYRING" "$codename" > "$NGINX_APT_LIST"
+        cat > "$NGINX_APT_PREF" <<'PREFEOF'
+Package: *
+Pin: origin nginx.org
+Pin: release o=nginx
+Pin-Priority: 900
+PREFEOF
+
+        DEBIAN_FRONTEND=noninteractive apt-get ${APT_OPTS} update -q || return 1
+
+        local cand_ver
+        cand_ver="$(apt-cache policy nginx 2>/dev/null | awk '/Candidate:/ {print $2; exit}' || true)"
+        cand_ver="${cand_ver%%-*}"
+        cand_ver="${cand_ver#*:}"
+        if [[ -z "$cand_ver" ]] || ! [[ "$cand_ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] || ! dpkg --compare-versions "$cand_ver" ge "$NGINX_MIN_VERSION"; then
+            if [[ "$codename" != "noble" ]]; then
+                warn "nginx.org 仓库暂无 ${codename} >= ${NGINX_MIN_VERSION} 候选包，回退到 noble 仓库"
+                printf 'deb [signed-by=%s] https://nginx.org/packages/ubuntu noble nginx\n' \
+                    "$NGINX_APT_KEYRING" > "$NGINX_APT_LIST"
+                DEBIAN_FRONTEND=noninteractive apt-get ${APT_OPTS} update -q || return 1
+                cand_ver="$(apt-cache policy nginx 2>/dev/null | awk '/Candidate:/ {print $2; exit}' || true)"
+                cand_ver="${cand_ver%%-*}"
+                cand_ver="${cand_ver#*:}"
+            fi
+        fi
+
+        [[ -n "$cand_ver" && "$cand_ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] \
+            && dpkg --compare-versions "$cand_ver" ge "$NGINX_MIN_VERSION"
+    }
+
+    install_or_upgrade_nginx_package() {
+        local mode="${1:-install}"
+        local cur_ver
+        cur_ver="$(get_nginx_version)"
+        if [[ -n "$cur_ver" ]] && dpkg --compare-versions "$cur_ver" ge "$NGINX_MIN_VERSION"; then
+            dim "  Nginx ${cur_ver} 已满足安全版本要求（>= ${NGINX_MIN_VERSION}）"
+            return 0
+        fi
+
+        if [[ "${DRY_RUN:-false}" == true ]]; then
+            dim "[dry-run] 配置 nginx.org 官方稳定源并安装/升级 Nginx（目标 >= ${NGINX_MIN_VERSION}）"
+            return 0
+        fi
+
+        if ! setup_nginx_official_repo; then
+            if [[ "$mode" == "upgrade" ]]; then
+                warn "无法连接 nginx.org 官方源升级 Nginx（当前 ${cur_ver:-未知} < ${NGINX_MIN_VERSION}），已保留现有 Nginx 运行不变，请检查网络后手动升级"
+                return 0
+            fi
+            die "无法配置 nginx.org 官方稳定源或未找到 >= ${NGINX_MIN_VERSION} 的安全版本"
+        fi
+
+        if ! DEBIAN_FRONTEND=noninteractive apt-get ${APT_OPTS} install --download-only -y -q nginx; then
+            if [[ "$mode" == "upgrade" ]]; then
+                warn "预下载 nginx.org 官方包失败（当前 ${cur_ver:-未知} < ${NGINX_MIN_VERSION}），已保留现有 Nginx 运行不变，请检查网络后手动升级"
+                return 0
+            fi
+            die "下载 nginx.org 官方 Nginx 安装包失败"
+        fi
+
+        local has_ubuntu_split=false
+        if dpkg-query -W -f='${Status}\n' nginx-common nginx-core nginx-full nginx-light 2>/dev/null | grep -q 'install ok installed'; then
+            has_ubuntu_split=true
+        fi
+
+        if [[ "$has_ubuntu_split" == true ]]; then
+            local bak_dir
+            bak_dir="$(mktemp -d)"
+            TEMP_DIRS+=("$bak_dir")
+            if [[ -d /etc/nginx/ssl ]]; then
+                cp -a /etc/nginx/ssl "$bak_dir/ssl"
+            fi
+            local src_site=""
+            if [[ -f "$NGINX_SITE_FILE" && ! -L "$NGINX_SITE_FILE" ]]; then
+                src_site="$NGINX_SITE_FILE"
+            elif [[ -n "${NGINX_LEGACY_SITE_AVAILABLE:-}" && -f "$NGINX_LEGACY_SITE_AVAILABLE" && ! -L "$NGINX_LEGACY_SITE_AVAILABLE" ]]; then
+                src_site="$NGINX_LEGACY_SITE_AVAILABLE"
+            fi
+            if [[ -n "$src_site" ]]; then
+                cp -a "$src_site" "$bak_dir/inspect.conf"
+            fi
+
+            systemctl stop nginx 2>/dev/null || true
+            DEBIAN_FRONTEND=noninteractive apt-get ${APT_OPTS} purge -y -q nginx nginx-common nginx-core nginx-full nginx-light \
+                || die "卸载旧版 Ubuntu Nginx 拆分包失败"
+            DEBIAN_FRONTEND=noninteractive apt-get ${APT_OPTS} install -y -q nginx \
+                || die "安装 nginx.org 官方 Nginx 失败"
+
+            if [[ -d "$bak_dir/ssl" && ! -f /etc/nginx/ssl/inspect.crt ]]; then
+                mkdir -p /etc/nginx/ssl
+                cp -a "$bak_dir/ssl/." /etc/nginx/ssl/
+                [[ -f /etc/nginx/ssl/inspect.key ]] && chmod 600 /etc/nginx/ssl/inspect.key
+            fi
+
+            if [[ "$mode" == "upgrade" && -f "$bak_dir/inspect.conf" ]]; then
+                mkdir -p "$(dirname "$NGINX_SITE_FILE")"
+                cp -f "$bak_dir/inspect.conf" "$NGINX_SITE_FILE"
+            fi
+            rm -f /etc/nginx/conf.d/default.conf /etc/nginx/sites-enabled/default "${NGINX_LEGACY_SITE_ENABLED:-/etc/nginx/sites-enabled/inspect}" 2>/dev/null || true
+        else
+            DEBIAN_FRONTEND=noninteractive apt-get ${APT_OPTS} install -y -q nginx \
+                || die "安装/升级 nginx.org 官方 Nginx 失败"
+            rm -f /etc/nginx/conf.d/default.conf 2>/dev/null || true
+        fi
+
+        local new_ver
+        new_ver="$(get_nginx_version)"
+        if [[ -z "$new_ver" ]] || ! dpkg --compare-versions "$new_ver" ge "$NGINX_MIN_VERSION"; then
+            die "Nginx 安装/升级后版本异常（当前: ${new_ver:-未知}，要求 >= ${NGINX_MIN_VERSION}）"
+        fi
+
+        if [[ "$mode" == "upgrade" ]]; then
+            nginx -t >/dev/null 2>&1 || die "迁移至 nginx.org 官方包后 nginx -t 校验失败"
+            systemctl enable nginx >/dev/null 2>&1 || true
+            systemctl reload-or-restart nginx || die "迁移至 nginx.org 官方包后重启 Nginx 失败"
+        fi
+        success "Nginx 已升级/安装至 ${new_ver}（nginx.org 官方稳定版）"
+    }
+
     # ==========================================
     # 首次安装流程 (do_install)
     # ==========================================
@@ -1621,7 +1810,7 @@ ENVEOF
 
         # --- 5. Nginx 反向代理 + SAN 证书 ---
         step_banner "步骤 5/6  Nginx 反向代理"
-        run_sh "DEBIAN_FRONTEND=noninteractive apt-get ${APT_OPTS} install -y -q nginx"
+        install_or_upgrade_nginx_package install
         run mkdir -p /etc/nginx/ssl
         local ssl_cert=/etc/nginx/ssl/inspect.crt
         local ssl_key=/etc/nginx/ssl/inspect.key
@@ -1659,13 +1848,18 @@ ENVEOF
         fi
 
         if [[ "$DRY_RUN" != true ]]; then
-            cat >/etc/nginx/sites-available/inspect <<NGINXEOF
+            mkdir -p /etc/nginx/conf.d
+            cat >"$NGINX_SITE_FILE" <<NGINXEOF
 upstream inspect_backend  { server 127.0.0.1:${BACKEND_PORT}; keepalive 32; }
 upstream inspect_frontend { server 127.0.0.1:${FRONTEND_PORT}; keepalive 32; }
 
 server {
     listen 80;
     server_name ${DOMAIN};
+    server_tokens off;
+    add_header X-Permitted-Cross-Domain-Policies "none" always;
+    add_header X-Download-Options "noopen" always;
+    add_header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'" always;
     return 301 https://\$host\$request_uri;
 }
 
@@ -1673,6 +1867,7 @@ server {
     listen 443 ssl${http2_listen};
 ${http2_directive}
     server_name ${DOMAIN};
+    server_tokens off;
 
     ssl_certificate     /etc/nginx/ssl/inspect.crt;
     ssl_certificate_key /etc/nginx/ssl/inspect.key;
@@ -1680,9 +1875,18 @@ ${http2_directive}
     ssl_ciphers         HIGH:!aNULL:!MD5;
     ssl_session_cache   shared:SSL:10m;
 
+    proxy_hide_header X-Powered-By;
+    proxy_hide_header X-Frame-Options;
     add_header X-Frame-Options SAMEORIGIN always;
+    proxy_hide_header X-Content-Type-Options;
     add_header X-Content-Type-Options nosniff always;
     add_header Strict-Transport-Security "max-age=31536000" always;
+    proxy_hide_header X-Permitted-Cross-Domain-Policies;
+    add_header X-Permitted-Cross-Domain-Policies "none" always;
+    proxy_hide_header X-Download-Options;
+    add_header X-Download-Options "noopen" always;
+    proxy_hide_header Content-Security-Policy;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss:; frame-src 'self' blob:; child-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; media-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
 
     client_max_body_size 64M;
 
@@ -1727,8 +1931,7 @@ ${http2_directive}
     }
 }
 NGINXEOF
-            ln -sf /etc/nginx/sites-available/inspect /etc/nginx/sites-enabled/inspect
-            rm -f /etc/nginx/sites-enabled/default
+            rm -f /etc/nginx/conf.d/default.conf /etc/nginx/sites-enabled/default "$NGINX_LEGACY_SITE_ENABLED"
             chown -R "$APP_USER:adm" "${APP_LOGS}/nginx" 2>/dev/null || true
         fi
         run nginx -t
@@ -1859,6 +2062,14 @@ BACKUPEOF
             warn "已还原 systemd 单元配置"
         fi
 
+        if [[ "${NGINX_MODIFIED:-false}" == true && -n "${NGINX_SITE_BAK:-}" && -f "${NGINX_SITE_BAK}" ]]; then
+            cp -f "$NGINX_SITE_BAK" "$NGINX_SITE_FILE" 2>/dev/null || true
+            if nginx -t >/dev/null 2>&1; then
+                systemctl reload-or-restart nginx 2>/dev/null || true
+            fi
+            warn "已还原 Nginx 站点配置"
+        fi
+
         systemctl restart "$BACKEND_UNIT" 2>/dev/null || warn "回滚后重启 ${BACKEND_UNIT} 失败"
         systemctl restart "$FRONTEND_UNIT" 2>/dev/null || warn "回滚后重启 ${FRONTEND_UNIT} 失败"
         die "升级失败并已回滚：${reason}"
@@ -1964,6 +2175,268 @@ BACKUPEOF
         fi
     }
 
+    ensure_upgrade_nginx_security_headers() {
+        local site_file="${1:-}"
+        if [[ -z "$site_file" ]]; then
+            if [[ -f "$NGINX_SITE_FILE" && ! -L "$NGINX_SITE_FILE" ]]; then
+                site_file="$NGINX_SITE_FILE"
+            elif [[ -n "${NGINX_LEGACY_SITE_AVAILABLE:-}" && -f "$NGINX_LEGACY_SITE_AVAILABLE" && ! -L "$NGINX_LEGACY_SITE_AVAILABLE" ]]; then
+                site_file="$NGINX_LEGACY_SITE_AVAILABLE"
+            else
+                site_file="$NGINX_SITE_FILE"
+            fi
+        fi
+        [[ -f "$site_file" && ! -L "$site_file" ]] || return 0
+        NGINX_SITE_FILE="$site_file"
+
+        local http_csp="default-src 'none'; frame-ancestors 'none'"
+        local https_csp="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss:; frame-src 'self' blob:; child-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; media-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+
+        local block_80 block_443
+        block_80="$(awk '
+            /^[[:space:]]*server[[:space:]]*\{/ { in_srv = 1; depth = 0; buf = "" }
+            in_srv {
+                buf = buf $0 "\n"
+                tmp = $0; n_open = gsub(/\{/, "{", tmp)
+                tmp = $0; n_close = gsub(/\}/, "}", tmp)
+                depth += n_open - n_close
+                if (depth <= 0) {
+                    if (buf ~ /listen[[:space:]]+80([[:space:];]|$)/) {
+                        printf "%s", buf
+                        exit
+                    }
+                    in_srv = 0; buf = ""
+                }
+            }
+        ' "$site_file")"
+
+        block_443="$(awk '
+            /^[[:space:]]*server[[:space:]]*\{/ { in_srv = 1; depth = 0; buf = "" }
+            in_srv {
+                buf = buf $0 "\n"
+                tmp = $0; n_open = gsub(/\{/, "{", tmp)
+                tmp = $0; n_close = gsub(/\}/, "}", tmp)
+                depth += n_open - n_close
+                if (depth <= 0) {
+                    if (buf ~ /listen[[:space:]]+443[[:space:]]+ssl([[:space:];]|$)/) {
+                        printf "%s", buf
+                        exit
+                    }
+                    in_srv = 0; buf = ""
+                }
+            }
+        ' "$site_file")"
+
+        local need_80_tokens=0 has_80_tokens_line=0 need_80_xperm=0 need_80_xdown=0 need_80_csp=0
+        if [[ -n "$block_80" ]]; then
+            grep -qE '^[[:space:]]*server_tokens[[:space:]]+off([[:space:];]|$)' <<<"$block_80" || need_80_tokens=1
+            grep -qE '^[[:space:]]*server_tokens([[:space:]]|$)' <<<"$block_80" && has_80_tokens_line=1
+            grep -qE '^[[:space:]]*add_header[[:space:]]+X-Permitted-Cross-Domain-Policies([[:space:]]|$)' <<<"$block_80" || need_80_xperm=1
+            grep -qE '^[[:space:]]*add_header[[:space:]]+X-Download-Options([[:space:]]|$)' <<<"$block_80" || need_80_xdown=1
+            grep -qE '^[[:space:]]*add_header[[:space:]]+Content-Security-Policy([[:space:]]|$)' <<<"$block_80" || need_80_csp=1
+        fi
+
+        local need_443_tokens=0 has_443_tokens_line=0 need_443_hide_xpb=0
+        local need_http2_upgrade=0 has_443_http2_on=0
+        local need_443_hide_xfo=0 need_443_add_xfo=0
+        local need_443_hide_xcto=0 need_443_add_xcto=0
+        local need_443_add_hsts=0
+        local need_443_hide_xperm=0 need_443_add_xperm=0
+        local need_443_hide_xdown=0 need_443_add_xdown=0
+        local need_443_hide_csp=0 need_443_add_csp=0
+        if [[ -n "$block_443" ]]; then
+            grep -qE '^[[:space:]]*server_tokens[[:space:]]+off([[:space:];]|$)' <<<"$block_443" || need_443_tokens=1
+            grep -qE '^[[:space:]]*server_tokens([[:space:]]|$)' <<<"$block_443" && has_443_tokens_line=1
+            grep -qE '^[[:space:]]*http2[[:space:]]+on([[:space:];]|$)' <<<"$block_443" && has_443_http2_on=1
+            if grep -qE '^[[:space:]]*listen[[:space:]]+443[[:space:]]+ssl[[:space:]]+http2([[:space:];]|$)' <<<"$block_443"; then
+                local cur_ng_banner cur_ng_ver
+                cur_ng_banner="$(nginx -v 2>&1 || true)"
+                cur_ng_ver="${cur_ng_banner##*nginx/}"
+                cur_ng_ver="${cur_ng_ver%% *}"
+                if [[ "$cur_ng_ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] && dpkg --compare-versions "$cur_ng_ver" ge 1.25.1; then
+                    need_http2_upgrade=1
+                fi
+            fi
+            grep -qE '^[[:space:]]*proxy_hide_header[[:space:]]+X-Powered-By([[:space:];]|$)' <<<"$block_443" || need_443_hide_xpb=1
+            grep -qE '^[[:space:]]*proxy_hide_header[[:space:]]+X-Frame-Options([[:space:];]|$)' <<<"$block_443" || need_443_hide_xfo=1
+            grep -qE '^[[:space:]]*add_header[[:space:]]+X-Frame-Options([[:space:]]|$)' <<<"$block_443" || need_443_add_xfo=1
+            grep -qE '^[[:space:]]*proxy_hide_header[[:space:]]+X-Content-Type-Options([[:space:];]|$)' <<<"$block_443" || need_443_hide_xcto=1
+            grep -qE '^[[:space:]]*add_header[[:space:]]+X-Content-Type-Options([[:space:]]|$)' <<<"$block_443" || need_443_add_xcto=1
+            grep -qE '^[[:space:]]*add_header[[:space:]]+Strict-Transport-Security([[:space:]]|$)' <<<"$block_443" || need_443_add_hsts=1
+            grep -qE '^[[:space:]]*proxy_hide_header[[:space:]]+X-Permitted-Cross-Domain-Policies([[:space:];]|$)' <<<"$block_443" || need_443_hide_xperm=1
+            grep -qE '^[[:space:]]*add_header[[:space:]]+X-Permitted-Cross-Domain-Policies([[:space:]]|$)' <<<"$block_443" || need_443_add_xperm=1
+            grep -qE '^[[:space:]]*proxy_hide_header[[:space:]]+X-Download-Options([[:space:];]|$)' <<<"$block_443" || need_443_hide_xdown=1
+            grep -qE '^[[:space:]]*add_header[[:space:]]+X-Download-Options([[:space:]]|$)' <<<"$block_443" || need_443_add_xdown=1
+            grep -qE '^[[:space:]]*proxy_hide_header[[:space:]]+Content-Security-Policy([[:space:];]|$)' <<<"$block_443" || need_443_hide_csp=1
+            grep -qE '^[[:space:]]*add_header[[:space:]]+Content-Security-Policy([[:space:]]|$)' <<<"$block_443" || need_443_add_csp=1
+        fi
+
+        local missing=$(( need_80_tokens + need_80_xperm + need_80_xdown + need_80_csp + need_443_tokens + need_http2_upgrade + need_443_hide_xpb + need_443_hide_xfo + need_443_add_xfo + need_443_hide_xcto + need_443_add_xcto + need_443_add_hsts + need_443_hide_xperm + need_443_add_xperm + need_443_hide_xdown + need_443_add_xdown + need_443_hide_csp + need_443_add_csp ))
+        [[ "$missing" -eq 0 ]] && return 0
+
+        if [[ "${DRY_RUN:-false}" == true ]]; then
+            dim "[dry-run] 补齐 ${site_file} 的 Nginx 安全响应头并执行 nginx -t && reload"
+            return 0
+        fi
+
+        local tmp_out
+        tmp_out="$(mktemp)"
+        if ! awk \
+            -v need_80_tokens="$need_80_tokens" \
+            -v has_80_tokens_line="$has_80_tokens_line" \
+            -v need_80_xperm="$need_80_xperm" \
+            -v need_80_xdown="$need_80_xdown" \
+            -v need_80_csp="$need_80_csp" \
+            -v need_443_tokens="$need_443_tokens" \
+            -v has_443_tokens_line="$has_443_tokens_line" \
+            -v need_http2_upgrade="$need_http2_upgrade" \
+            -v has_443_http2_on="$has_443_http2_on" \
+            -v need_443_hide_xpb="$need_443_hide_xpb" \
+            -v need_443_hide_xfo="$need_443_hide_xfo" \
+            -v need_443_add_xfo="$need_443_add_xfo" \
+            -v need_443_hide_xcto="$need_443_hide_xcto" \
+            -v need_443_add_xcto="$need_443_add_xcto" \
+            -v need_443_add_hsts="$need_443_add_hsts" \
+            -v need_443_hide_xperm="$need_443_hide_xperm" \
+            -v need_443_add_xperm="$need_443_add_xperm" \
+            -v need_443_hide_xdown="$need_443_hide_xdown" \
+            -v need_443_add_xdown="$need_443_add_xdown" \
+            -v need_443_hide_csp="$need_443_hide_csp" \
+            -v need_443_add_csp="$need_443_add_csp" \
+            -v http_csp="$http_csp" \
+            -v https_csp="$https_csp" '
+            function emit_80() {
+                if (need_80_tokens && !has_80_tokens_line) { printf "    server_tokens off;\n"; need_80_tokens = 0 }
+                if (need_80_xperm) { printf "    add_header X-Permitted-Cross-Domain-Policies \"none\" always;\n"; need_80_xperm = 0 }
+                if (need_80_xdown) { printf "    add_header X-Download-Options \"noopen\" always;\n"; need_80_xdown = 0 }
+                if (need_80_csp)   { printf "    add_header Content-Security-Policy \"%s\" always;\n", http_csp; need_80_csp = 0 }
+                inserted_80 = 1
+            }
+            function emit_443() {
+                if (need_443_tokens && !has_443_tokens_line) { printf "    server_tokens off;\n"; need_443_tokens = 0 }
+                if (need_443_hide_xpb)   { printf "    proxy_hide_header X-Powered-By;\n"; need_443_hide_xpb = 0 }
+                if (need_443_hide_xfo)   { printf "    proxy_hide_header X-Frame-Options;\n"; need_443_hide_xfo = 0 }
+                if (need_443_add_xfo)    { printf "    add_header X-Frame-Options SAMEORIGIN always;\n"; need_443_add_xfo = 0 }
+                if (need_443_hide_xcto)  { printf "    proxy_hide_header X-Content-Type-Options;\n"; need_443_hide_xcto = 0 }
+                if (need_443_add_xcto)   { printf "    add_header X-Content-Type-Options nosniff always;\n"; need_443_add_xcto = 0 }
+                if (need_443_add_hsts)   { printf "    add_header Strict-Transport-Security \"max-age=31536000\" always;\n"; need_443_add_hsts = 0 }
+                if (need_443_hide_xperm) { printf "    proxy_hide_header X-Permitted-Cross-Domain-Policies;\n"; need_443_hide_xperm = 0 }
+                if (need_443_add_xperm)  { printf "    add_header X-Permitted-Cross-Domain-Policies \"none\" always;\n"; need_443_add_xperm = 0 }
+                if (need_443_hide_xdown) { printf "    proxy_hide_header X-Download-Options;\n"; need_443_hide_xdown = 0 }
+                if (need_443_add_xdown)  { printf "    add_header X-Download-Options \"noopen\" always;\n"; need_443_add_xdown = 0 }
+                if (need_443_hide_csp)   { printf "    proxy_hide_header Content-Security-Policy;\n"; need_443_hide_csp = 0 }
+                if (need_443_add_csp)    { printf "    add_header Content-Security-Policy \"%s\" always;\n", https_csp; need_443_add_csp = 0 }
+                inserted_443 = 1
+            }
+            {
+                prev_depth = depth
+                if (!in_srv && $0 ~ /^[[:space:]]*server[[:space:]]*\{/) {
+                    in_srv = 1
+                    srv_type = ""
+                    inserted_80 = 0
+                    inserted_443 = 0
+                }
+
+                tmp = $0; n_open = gsub(/\{/, "{", tmp)
+                tmp = $0; n_close = gsub(/\}/, "}", tmp)
+                new_depth = depth + n_open - n_close
+
+                if (in_srv && prev_depth == 1) {
+                    if ($0 ~ /^[[:space:]]*listen[[:space:]]+80([[:space:];]|$)/) {
+                        srv_type = "80"
+                    } else if ($0 ~ /^[[:space:]]*listen[[:space:]]+443[[:space:]]+ssl([[:space:];]|$)/) {
+                        srv_type = "443"
+                    }
+                }
+
+                if (in_srv && srv_type == "80" && prev_depth == 1 && need_80_tokens && $0 ~ /^[[:space:]]*server_tokens([[:space:]]|$)/) {
+                    $0 = "    server_tokens off;"
+                    need_80_tokens = 0
+                }
+
+                if (in_srv && srv_type == "443" && prev_depth == 1 && need_443_tokens && $0 ~ /^[[:space:]]*server_tokens([[:space:]]|$)/) {
+                    $0 = "    server_tokens off;"
+                    need_443_tokens = 0
+                }
+
+                emit_http2_after = 0
+                if (in_srv && srv_type == "443" && prev_depth == 1 && need_http2_upgrade && $0 ~ /^[[:space:]]*listen[[:space:]]+443[[:space:]]+ssl[[:space:]]+http2([[:space:];]|$)/) {
+                    sub(/[[:space:]]+http2/, "", $0)
+                    need_http2_upgrade = 0
+                    if (!has_443_http2_on) {
+                        emit_http2_after = 1
+                        has_443_http2_on = 1
+                    }
+                }
+
+                if (in_srv && srv_type == "80" && prev_depth == 1 && !inserted_80) {
+                    if ($0 ~ /^[[:space:]]*return[[:space:]]+301([[:space:]]|$)/ || new_depth <= 0) {
+                        emit_80()
+                    }
+                }
+
+                if (in_srv && srv_type == "443" && prev_depth == 1) {
+                    if (need_443_hide_xfo && $0 ~ /^[[:space:]]*add_header[[:space:]]+X-Frame-Options([[:space:]]|$)/) {
+                        printf "    proxy_hide_header X-Frame-Options;\n"
+                        need_443_hide_xfo = 0
+                    }
+                    if (need_443_hide_xcto && $0 ~ /^[[:space:]]*add_header[[:space:]]+X-Content-Type-Options([[:space:]]|$)/) {
+                        printf "    proxy_hide_header X-Content-Type-Options;\n"
+                        need_443_hide_xcto = 0
+                    }
+                    if (!inserted_443 && ($0 ~ /^[[:space:]]*(client_max_body_size([[:space:]]|$)|location[[:space:]])/ || new_depth <= 0)) {
+                        emit_443()
+                    }
+                }
+
+                print $0
+                if (emit_http2_after) {
+                    printf "    http2 on;\n"
+                }
+
+                if (in_srv && srv_type == "443" && prev_depth == 1 && !inserted_443 && $0 ~ /^[[:space:]]*add_header[[:space:]]+Strict-Transport-Security([[:space:]]|$)/) {
+                    emit_443()
+                }
+
+                depth = new_depth
+                if (in_srv && depth <= 0) {
+                    in_srv = 0
+                    srv_type = ""
+                    depth = 0
+                }
+            }
+        ' "$site_file" > "$tmp_out"; then
+            rm -f "$tmp_out" 2>/dev/null || true
+            warn "生成 Nginx 安全响应头配置失败，保持原站点配置不变"
+            return 0
+        fi
+
+        NGINX_SITE_BAK="$(mktemp)"
+        cp -f "$site_file" "$NGINX_SITE_BAK"
+        cat "$tmp_out" > "$site_file"
+        rm -f "$tmp_out"
+
+        if ! nginx -t >/dev/null 2>&1; then
+            cp -f "$NGINX_SITE_BAK" "$site_file" 2>/dev/null || true
+            rm -f "$NGINX_SITE_BAK" 2>/dev/null || true
+            NGINX_SITE_BAK=""
+            warn "Nginx 配置校验（nginx -t）未通过，已还原原站点配置（${site_file}）"
+            return 0
+        fi
+
+        NGINX_MODIFIED=true
+        if ! systemctl reload-or-restart nginx >/dev/null 2>&1; then
+            cp -f "$NGINX_SITE_BAK" "$site_file" 2>/dev/null || true
+            rm -f "$NGINX_SITE_BAK" 2>/dev/null || true
+            NGINX_SITE_BAK=""
+            NGINX_MODIFIED=false
+            warn "重载 Nginx 失败，已还原原站点配置（${site_file}）"
+            return 0
+        fi
+
+        success "已同步补齐 Nginx 安全响应头并重载配置（${site_file}）"
+    }
+
     do_upgrade() {
         local ver="$1" arch="$2"
         step_banner "原地升级 Inspect -> v${ver} (${arch})"
@@ -2044,6 +2517,10 @@ BACKUPEOF
         switch_current_symlink "${APP_RELEASES}/${ver}"
 
         ensure_upgrade_units_compatible
+        if command -v nginx >/dev/null 2>&1; then
+            install_or_upgrade_nginx_package upgrade
+        fi
+        ensure_upgrade_nginx_security_headers
 
         if [[ "$DRY_RUN" == true ]]; then
             dim "[dry-run] systemctl restart ${BACKEND_UNIT} && 校验 /health version=${ver}"

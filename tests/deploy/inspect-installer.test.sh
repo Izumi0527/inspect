@@ -1544,6 +1544,641 @@ EOF
     rm -rf "$work_dd"
 fi
 
+printf '\n\033[36mNginx 安全响应头配置检查\033[0m\n'
+
+nginx_cfg="$(awk '
+    /<<NGINXEOF/ { capture = 1; next }
+    /^NGINXEOF$/ { capture = 0; exit }
+    capture      { print }
+' "$TARGET")"
+
+if [[ -z "$nginx_cfg" ]]; then
+    ng "未能从 inspect-installer.sh 提取 Nginx 配置片段"
+else
+    nginx_80_block="$(awk '
+        /^server \{/ { in_server = 1; buf = $0 "\n"; next }
+        in_server    { buf = buf $0 "\n" }
+        in_server && /^\}/ {
+            if (buf ~ /listen 80;/) { printf "%s", buf; exit }
+            in_server = 0; buf = ""
+        }
+    ' <<<"$nginx_cfg")"
+
+    nginx_443_block="$(awk '
+        /^server \{/ { in_server = 1; buf = $0 "\n"; next }
+        in_server    { buf = buf $0 "\n" }
+        in_server && /^\}/ {
+            if (buf ~ /listen 443 ssl/) { printf "%s", buf; exit }
+            in_server = 0; buf = ""
+        }
+    ' <<<"$nginx_cfg")"
+
+    nginx_location_blocks="$(awk '
+        /^[[:space:]]*location[[:space:]]/ { in_loc = 1 }
+        in_loc                             { print }
+        in_loc && /^[[:space:]]*\}/       { in_loc = 0 }
+    ' <<<"$nginx_cfg")"
+
+    if grep -qF 'server_tokens off;' <<<"$nginx_80_block"; then
+        ok "Nginx 80 端口 server 块包含 server_tokens off"
+    else
+        ng "Nginx 80 端口 server 块缺少 server_tokens off"
+    fi
+
+    if grep -qF 'server_tokens off;' <<<"$nginx_443_block" \
+        && grep -qF 'proxy_hide_header X-Powered-By;' <<<"$nginx_443_block"; then
+        ok "Nginx 443 端口 server 块包含 server_tokens off 与 proxy_hide_header X-Powered-By"
+    else
+        ng "Nginx 443 端口 server 块缺少 server_tokens off 或 proxy_hide_header X-Powered-By"
+    fi
+
+    if grep -qF 'add_header X-Permitted-Cross-Domain-Policies "none" always;' <<<"$nginx_80_block"; then
+        ok "Nginx 80 端口 server 块包含 X-Permitted-Cross-Domain-Policies: none"
+    else
+        ng "Nginx 80 端口 server 块缺少 X-Permitted-Cross-Domain-Policies: none"
+    fi
+
+    if grep -qF 'add_header X-Download-Options "noopen" always;' <<<"$nginx_80_block"; then
+        ok "Nginx 80 端口 server 块包含 X-Download-Options: noopen"
+    else
+        ng "Nginx 80 端口 server 块缺少 X-Download-Options: noopen"
+    fi
+
+    if grep -qF 'proxy_hide_header X-Frame-Options;' <<<"$nginx_443_block" \
+        && grep -qF 'proxy_hide_header X-Content-Type-Options;' <<<"$nginx_443_block"; then
+        ok "Nginx 443 端口 server 块包含 proxy_hide_header X-Frame-Options 与 X-Content-Type-Options"
+    else
+        ng "Nginx 443 端口 server 块缺少 proxy_hide_header X-Frame-Options 或 X-Content-Type-Options"
+    fi
+
+    if grep -qF 'proxy_hide_header X-Permitted-Cross-Domain-Policies;' <<<"$nginx_443_block" \
+        && grep -qF 'add_header X-Permitted-Cross-Domain-Policies "none" always;' <<<"$nginx_443_block"; then
+        ok "Nginx 443 端口 server 块包含 proxy_hide_header 与 add_header X-Permitted-Cross-Domain-Policies"
+    else
+        ng "Nginx 443 端口 server 块缺少 proxy_hide_header 或 add_header X-Permitted-Cross-Domain-Policies"
+    fi
+
+    if grep -qF 'proxy_hide_header X-Download-Options;' <<<"$nginx_443_block" \
+        && grep -qF 'add_header X-Download-Options "noopen" always;' <<<"$nginx_443_block"; then
+        ok "Nginx 443 端口 server 块包含 proxy_hide_header 与 add_header X-Download-Options"
+    else
+        ng "Nginx 443 端口 server 块缺少 proxy_hide_header 或 add_header X-Download-Options"
+    fi
+
+    if grep -qF "add_header Content-Security-Policy \"default-src 'none'; frame-ancestors 'none'\" always;" <<<"$nginx_80_block"; then
+        ok "Nginx 80 端口 server 块包含 Content-Security-Policy"
+    else
+        ng "Nginx 80 端口 server 块缺少 Content-Security-Policy"
+    fi
+
+    if grep -qF 'proxy_hide_header Content-Security-Policy;' <<<"$nginx_443_block" \
+        && grep -qF 'add_header Content-Security-Policy' <<<"$nginx_443_block" \
+        && grep -qF "default-src 'self'" <<<"$nginx_443_block" \
+        && grep -qF "object-src 'none'" <<<"$nginx_443_block" \
+        && grep -qF "frame-src 'self' blob:" <<<"$nginx_443_block" \
+        && grep -qF "frame-ancestors 'self'" <<<"$nginx_443_block" \
+        && grep -qF "connect-src 'self' wss:" <<<"$nginx_443_block"; then
+        ok "Nginx 443 端口 server 块包含 proxy_hide_header 与完整 Content-Security-Policy"
+    else
+        ng "Nginx 443 端口 server 块缺少 proxy_hide_header 或完整 Content-Security-Policy"
+    fi
+
+    if ! grep -q 'add_header' <<<"$nginx_location_blocks"; then
+        ok "Nginx 各 location 块未单独设置 add_header（避免覆盖 server 级安全头）"
+    else
+        ng "Nginx location 块中存在 add_header，可能覆盖 server 级安全响应头"
+    fi
+fi
+
+NGINX_UPG_SRC="$(extract_fn ensure_upgrade_nginx_security_headers)"
+if [[ -z "$NGINX_UPG_SRC" ]]; then
+    ng "未能提取 ensure_upgrade_nginx_security_headers 函数"
+else
+    work_ng="$(mktemp -d)"
+
+    write_legacy_nginx_cfg() {
+        cat >"$1" <<'EOF'
+upstream inspect_backend  { server 127.0.0.1:9000; keepalive 32; }
+upstream inspect_frontend { server 127.0.0.1:3000; keepalive 32; }
+
+server {
+    listen 80;
+    server_name inspect.corp.local;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name inspect.corp.local;
+
+    ssl_certificate     /etc/ssl/custom.crt;
+    ssl_certificate_key /etc/ssl/custom.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    client_max_body_size 64M;
+
+    location /api/ {
+        proxy_pass http://inspect_backend;
+    }
+
+    location / {
+        proxy_pass http://inspect_frontend;
+    }
+}
+EOF
+    }
+
+    # 用例 A：旧版配置自动补齐安全头，保留自定义字段，且 location 块无 add_header
+    cfg_a="${work_ng}/inspect_a.conf"
+    write_legacy_nginx_cfg "$cfg_a"
+    probe_ng_a="$(mktemp)"
+    {
+        cat <<EOF
+DRY_RUN=false
+NGINX_SITE_BAK=""
+NGINX_MODIFIED=false
+SYSTEMCTL_LOG="${work_ng}/sys_a.log"
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+nginx() {
+    if [[ "\${1:-}" == "-t" ]]; then
+        echo "NGINX_T:OK"
+        return 0
+    fi
+    return 0
+}
+systemctl() {
+    echo "SYSTEMCTL:\$*" >> "\$SYSTEMCTL_LOG"
+    return 0
+}
+$NGINX_UPG_SRC
+ensure_upgrade_nginx_security_headers "$cfg_a"
+EOF
+    } >"$probe_ng_a"
+    out_a="$(bash "$probe_ng_a" 2>&1)"; rc_a=$?
+
+    blk80_a="$(awk '/^server \{/{in_s=1;buf=$0"\n";next} in_s{buf=buf $0"\n"} in_s&&/^\}/{if(buf~/listen 80;/){printf "%s",buf;exit} in_s=0;buf=""}' "$cfg_a")"
+    blk443_a="$(awk '/^server \{/{in_s=1;buf=$0"\n";next} in_s{buf=buf $0"\n"} in_s&&/^\}/{if(buf~/listen 443 ssl/){printf "%s",buf;exit} in_s=0;buf=""}' "$cfg_a")"
+    loc_a="$(awk '/^[[:space:]]*location[[:space:]]/{in_l=1} in_l{print} in_l&&/^[[:space:]]*\}/{in_l=0}' "$cfg_a")"
+
+    if [[ $rc_a -eq 0 ]] \
+        && grep -qF 'server_name inspect.corp.local;' "$cfg_a" \
+        && grep -qF 'ssl_certificate     /etc/ssl/custom.crt;' "$cfg_a" \
+        && grep -qF 'server_tokens off;' <<<"$blk80_a" \
+        && grep -qF 'server_tokens off;' <<<"$blk443_a" \
+        && grep -qF 'proxy_hide_header X-Powered-By;' <<<"$blk443_a" \
+        && grep -qF 'add_header Content-Security-Policy' <<<"$blk80_a" \
+        && grep -qF 'add_header X-Permitted-Cross-Domain-Policies "none" always;' <<<"$blk80_a" \
+        && grep -qF 'add_header X-Download-Options "noopen" always;' <<<"$blk80_a" \
+        && grep -qF 'proxy_hide_header X-Frame-Options;' <<<"$blk443_a" \
+        && grep -qF 'proxy_hide_header X-Content-Type-Options;' <<<"$blk443_a" \
+        && grep -qF 'proxy_hide_header Content-Security-Policy;' <<<"$blk443_a" \
+        && grep -qF 'add_header Content-Security-Policy' <<<"$blk443_a" \
+        && ! grep -q 'add_header' <<<"$loc_a" \
+        && grep -qF 'reload-or-restart nginx' "${work_ng}/sys_a.log"; then
+        ok "ensure_upgrade_nginx_security_headers 为旧版配置无损补齐安全头并保留自定义字段"
+    else
+        ng "ensure_upgrade_nginx_security_headers 旧版配置补齐异常" "rc=$rc_a out=$out_a"
+    fi
+
+    # 用例 B：二次调用完全幂等
+    snap_b="$(mktemp)"
+    cp -f "$cfg_a" "$snap_b"
+    probe_ng_b="$(mktemp)"
+    {
+        cat <<EOF
+DRY_RUN=false
+NGINX_SITE_BAK=""
+NGINX_MODIFIED=false
+SYSTEMCTL_LOG="${work_ng}/sys_b.log"
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+nginx() { echo "NGINX_CALLED"; return 0; }
+systemctl() { echo "SYSTEMCTL:\$*" >> "\$SYSTEMCTL_LOG"; return 0; }
+$NGINX_UPG_SRC
+ensure_upgrade_nginx_security_headers "$cfg_a"
+EOF
+    } >"$probe_ng_b"
+    out_b="$(bash "$probe_ng_b" 2>&1)"; rc_b=$?
+    if [[ $rc_b -eq 0 ]] && cmp -s "$cfg_a" "$snap_b" && [[ ! -f "${work_ng}/sys_b.log" ]]; then
+        ok "ensure_upgrade_nginx_security_headers 二次调用完全幂等"
+    else
+        ng "ensure_upgrade_nginx_security_headers 二次调用未保持幂等" "rc=$rc_b out=$out_b"
+    fi
+
+    # 用例 C：nginx -t 失败时完整还原原文件且不触发 reload
+    cfg_c="${work_ng}/inspect_c.conf"
+    write_legacy_nginx_cfg "$cfg_c"
+    snap_c="$(mktemp)"
+    cp -f "$cfg_c" "$snap_c"
+    probe_ng_c="$(mktemp)"
+    {
+        cat <<EOF
+DRY_RUN=false
+NGINX_SITE_BAK=""
+NGINX_MODIFIED=false
+SYSTEMCTL_LOG="${work_ng}/sys_c.log"
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+nginx() { return 1; }
+systemctl() { echo "SYSTEMCTL:\$*" >> "\$SYSTEMCTL_LOG"; return 0; }
+$NGINX_UPG_SRC
+ensure_upgrade_nginx_security_headers "$cfg_c"
+EOF
+    } >"$probe_ng_c"
+    out_c="$(bash "$probe_ng_c" 2>&1)"; rc_c=$?
+    if [[ $rc_c -eq 0 ]] && cmp -s "$cfg_c" "$snap_c" && [[ ! -f "${work_ng}/sys_c.log" ]] && grep -q 'WARN:' <<<"$out_c"; then
+        ok "ensure_upgrade_nginx_security_headers 在 nginx -t 失败时还原原配置且不重载"
+    else
+        ng "ensure_upgrade_nginx_security_headers 校验失败回滚异常" "rc=$rc_c out=$out_c"
+    fi
+
+    # 用例 D：DRY_RUN=true 时原文件保持不变
+    cfg_d="${work_ng}/inspect_d.conf"
+    write_legacy_nginx_cfg "$cfg_d"
+    snap_d="$(mktemp)"
+    cp -f "$cfg_d" "$snap_d"
+    probe_ng_d="$(mktemp)"
+    {
+        cat <<EOF
+DRY_RUN=true
+NGINX_SITE_BAK=""
+NGINX_MODIFIED=false
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+nginx() { echo "SHOULD_NOT_RUN"; return 1; }
+systemctl() { echo "SHOULD_NOT_RUN"; return 1; }
+$NGINX_UPG_SRC
+ensure_upgrade_nginx_security_headers "$cfg_d"
+EOF
+    } >"$probe_ng_d"
+    out_d="$(bash "$probe_ng_d" 2>&1)"; rc_d=$?
+    if [[ $rc_d -eq 0 ]] && cmp -s "$cfg_d" "$snap_d" && grep -q '\[dry-run\]' <<<"$out_d"; then
+        ok "ensure_upgrade_nginx_security_headers 在 DRY_RUN=true 下不修改文件"
+    else
+        ng "ensure_upgrade_nginx_security_headers DRY_RUN 行为异常" "rc=$rc_d out=$out_d"
+    fi
+
+    # 用例 E：目标为符号链接时安全跳过
+    cfg_e_real="${work_ng}/inspect_e_real.conf"
+    cfg_e_link="${work_ng}/inspect_e_link.conf"
+    write_legacy_nginx_cfg "$cfg_e_real"
+    ln -s "$cfg_e_real" "$cfg_e_link"
+    snap_e="$(mktemp)"
+    cp -f "$cfg_e_real" "$snap_e"
+    probe_ng_e="$(mktemp)"
+    {
+        cat <<EOF
+DRY_RUN=false
+NGINX_SITE_BAK=""
+NGINX_MODIFIED=false
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+nginx() { echo "SHOULD_NOT_RUN"; return 1; }
+systemctl() { echo "SHOULD_NOT_RUN"; return 1; }
+$NGINX_UPG_SRC
+ensure_upgrade_nginx_security_headers "$cfg_e_link"
+EOF
+    } >"$probe_ng_e"
+    out_e="$(bash "$probe_ng_e" 2>&1)"; rc_e=$?
+    if [[ $rc_e -eq 0 ]] && cmp -s "$cfg_e_real" "$snap_e"; then
+        ok "ensure_upgrade_nginx_security_headers 对符号链接目标安全跳过"
+    else
+        ng "ensure_upgrade_nginx_security_headers 符号链接拦截异常" "rc=$rc_e out=$out_e"
+    fi
+
+    # 用例 F：既有配置显式启用 server_tokens on; 时原地替换为 off 且不重复生成指令
+    cfg_f="${work_ng}/inspect_f.conf"
+    cat >"$cfg_f" <<'EOF'
+upstream inspect_backend  { server 127.0.0.1:9000; keepalive 32; }
+upstream inspect_frontend { server 127.0.0.1:3000; keepalive 32; }
+
+server {
+    listen 80;
+    server_name inspect.corp.local;
+    server_tokens on;
+    add_header X-Permitted-Cross-Domain-Policies "none" always;
+    add_header X-Download-Options "noopen" always;
+    add_header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'" always;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name inspect.corp.local;
+    server_tokens on;
+
+    ssl_certificate     /etc/ssl/custom.crt;
+    ssl_certificate_key /etc/ssl/custom.key;
+
+    proxy_hide_header X-Powered-By;
+    proxy_hide_header X-Frame-Options;
+    add_header X-Frame-Options SAMEORIGIN always;
+    proxy_hide_header X-Content-Type-Options;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    proxy_hide_header X-Permitted-Cross-Domain-Policies;
+    add_header X-Permitted-Cross-Domain-Policies "none" always;
+    proxy_hide_header X-Download-Options;
+    add_header X-Download-Options "noopen" always;
+    proxy_hide_header Content-Security-Policy;
+    add_header Content-Security-Policy "default-src 'self'" always;
+
+    location / {
+        proxy_pass http://inspect_frontend;
+    }
+}
+EOF
+    probe_ng_f="$(mktemp)"
+    {
+        cat <<EOF
+DRY_RUN=false
+NGINX_SITE_BAK=""
+NGINX_MODIFIED=false
+SYSTEMCTL_LOG="${work_ng}/sys_f.log"
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+nginx() { return 0; }
+systemctl() { echo "SYSTEMCTL:\$*" >> "\$SYSTEMCTL_LOG"; return 0; }
+$NGINX_UPG_SRC
+ensure_upgrade_nginx_security_headers "$cfg_f"
+EOF
+    } >"$probe_ng_f"
+    out_f="$(bash "$probe_ng_f" 2>&1)"; rc_f=$?
+    blk80_f="$(awk '/^server \{/{in_s=1;buf=$0"\n";next} in_s{buf=buf $0"\n"} in_s&&/^\}/{if(buf~/listen 80;/){printf "%s",buf;exit} in_s=0;buf=""}' "$cfg_f")"
+    blk443_f="$(awk '/^server \{/{in_s=1;buf=$0"\n";next} in_s{buf=buf $0"\n"} in_s&&/^\}/{if(buf~/listen 443 ssl/){printf "%s",buf;exit} in_s=0;buf=""}' "$cfg_f")"
+    cnt80_f="$(grep -cE '^[[:space:]]*server_tokens([[:space:]]|$)' <<<"$blk80_f" || true)"
+    cnt443_f="$(grep -cE '^[[:space:]]*server_tokens([[:space:]]|$)' <<<"$blk443_f" || true)"
+
+    if [[ $rc_f -eq 0 ]] \
+        && [[ "$cnt80_f" -eq 1 ]] && [[ "$cnt443_f" -eq 1 ]] \
+        && grep -qF 'server_tokens off;' <<<"$blk80_f" \
+        && grep -qF 'server_tokens off;' <<<"$blk443_f" \
+        && ! grep -qF 'server_tokens on' "$cfg_f"; then
+        ok "ensure_upgrade_nginx_security_headers 将已有 server_tokens on 原地替换为 off 且无重复指令"
+    else
+        ng "ensure_upgrade_nginx_security_headers 原地替换 server_tokens on 异常" "rc=$rc_f cnt80=$cnt80_f cnt443=$cnt443_f out=$out_f"
+    fi
+
+    # 用例 G：Nginx >= 1.25.1 时将旧 listen 443 ssl http2 平滑升级为 listen 443 ssl + http2 on
+    cfg_g="${work_ng}/inspect_g.conf"
+    write_legacy_nginx_cfg "$cfg_g"
+    probe_ng_g="$(mktemp)"
+    {
+        cat <<EOF
+DRY_RUN=false
+NGINX_SITE_BAK=""
+NGINX_MODIFIED=false
+SYSTEMCTL_LOG="${work_ng}/sys_g.log"
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+dpkg() {
+    if [[ "\${1:-}" == "--compare-versions" ]]; then
+        local v1="\$2" op="\$3" v2="\$4" low
+        low="\$(printf '%s\n%s\n' "\$v1" "\$v2" | sort -V | head -n1)"
+        [[ "\$op" == "ge" && "\$low" == "\$v2" ]]
+        return \$?
+    fi
+    return 0
+}
+nginx() {
+    if [[ "\${1:-}" == "-v" ]]; then
+        echo "nginx version: nginx/1.30.8" >&2
+        return 0
+    fi
+    return 0
+}
+systemctl() { echo "SYSTEMCTL:\$*" >> "\$SYSTEMCTL_LOG"; return 0; }
+$NGINX_UPG_SRC
+ensure_upgrade_nginx_security_headers "$cfg_g"
+EOF
+    } >"$probe_ng_g"
+    out_g="$(bash "$probe_ng_g" 2>&1)"; rc_g=$?
+    blk443_g="$(awk '/^server \{/{in_s=1;buf=$0"\n";next} in_s{buf=buf $0"\n"} in_s&&/^\}/{if(buf~/listen 443 ssl/){printf "%s",buf;exit} in_s=0;buf=""}' "$cfg_g")"
+    http2_cnt_g="$(grep -cE '^[[:space:]]*http2[[:space:]]+on;' <<<"$blk443_g" || true)"
+
+    if [[ $rc_g -eq 0 ]] \
+        && grep -qF 'listen 443 ssl;' <<<"$blk443_g" \
+        && ! grep -qE 'listen[[:space:]]+443[[:space:]]+ssl[[:space:]]+http2' <<<"$blk443_g" \
+        && [[ "$http2_cnt_g" -eq 1 ]]; then
+        ok "ensure_upgrade_nginx_security_headers 在 Nginx >= 1.25.1 时平滑升级 http2 语法"
+    else
+        ng "ensure_upgrade_nginx_security_headers http2 语法升级异常" "rc=$rc_g cnt=$http2_cnt_g out=$out_g"
+    fi
+
+    rm -rf "$work_ng" "$probe_ng_a" "$probe_ng_b" "$snap_b" "$probe_ng_c" "$snap_c" "$probe_ng_d" "$snap_d" "$probe_ng_e" "$snap_e" "$probe_ng_f" "$probe_ng_g"
+fi
+
+printf '\n\033[36mNginx 官方安全版本与迁移升级检查\033[0m\n'
+
+if grep -qF 'NGINX_MIN_VERSION="${NGINX_MIN_VERSION:-1.30.8}"' "$TARGET"; then
+    ok "inspect-installer.sh 已锁定 NGINX_MIN_VERSION 默认值为 1.30.8"
+else
+    ng "inspect-installer.sh 未锁定 NGINX_MIN_VERSION=1.30.8"
+fi
+
+if grep -qF 'https://nginx.org/packages/ubuntu' "$TARGET" \
+    && grep -qF 'https://nginx.org/keys/nginx_signing.key' "$TARGET" \
+    && grep -qF '8540A6F18833A80E9C1653A42FD21310B49F6B46' "$TARGET" \
+    && grep -qF '/etc/apt/preferences.d/99nginx' "$TARGET"; then
+    ok "inspect-installer.sh 配置了 nginx.org HTTPS 官方源、GPG 指纹校验与 APT Pinning"
+else
+    ng "inspect-installer.sh 缺少 nginx.org 官方源、GPG 指纹校验或 APT Pinning 配置"
+fi
+
+if grep -qF 'NGINX_SITE_FILE="/etc/nginx/conf.d/inspect.conf"' "$TARGET" \
+    && grep -qF '/etc/nginx/conf.d/default.conf' "$TARGET"; then
+    ok "inspect-installer.sh 使用通用的 /etc/nginx/conf.d/inspect.conf 并清理 default.conf"
+else
+    ng "inspect-installer.sh 未迁移至 /etc/nginx/conf.d/inspect.conf 或未清理 default.conf"
+fi
+
+if grep -qF 'image: nginx:1.30.8-alpine' "$PROJECT_ROOT/docker-compose.prod.yml" \
+    && ! grep -qE 'image:[[:space:]]*nginx:alpine([[:space:]]|$)' "$PROJECT_ROOT/docker-compose.prod.yml"; then
+    ok "docker-compose.prod.yml 已锁定 image: nginx:1.30.8-alpine"
+else
+    ng "docker-compose.prod.yml 未锁定 nginx:1.30.8-alpine"
+fi
+
+if grep -qF '/etc/nginx/conf.d/inspect.conf' "$UNINSTALL_TARGET" \
+    && grep -qF '/etc/nginx/sites-available/inspect' "$UNINSTALL_TARGET"; then
+    ok "uninstall.sh 同时支持清理 conf.d/inspect.conf 与旧版 sites-available/inspect"
+else
+    ng "uninstall.sh 缺少对 conf.d/inspect.conf 或旧版 sites-available/inspect 的清理"
+fi
+
+GNV_SRC="$(extract_fn get_nginx_version)"
+VNSK_SRC="$(extract_fn verify_nginx_signing_key)"
+IOUN_SRC="$(extract_fn install_or_upgrade_nginx_package)"
+
+if [[ -z "$GNV_SRC" || -z "$VNSK_SRC" || -z "$IOUN_SRC" ]]; then
+    ng "未能提取 Nginx 版本检查或安装升级函数"
+else
+    work_nv="$(mktemp -d)"
+
+    # 1. get_nginx_version 行为校验
+    probe_gnv="$(mktemp)"
+    {
+        cat <<EOF
+$GNV_SRC
+nginx() { echo "nginx version: nginx/1.30.8" >&2; }
+v1="\$(get_nginx_version)"
+nginx() { echo "nginx version: nginx/1.24.0 (Ubuntu)" >&2; }
+v2="\$(get_nginx_version)"
+printf '%s|%s\n' "\$v1" "\$v2"
+EOF
+    } >"$probe_gnv"
+    out_gnv="$(bash "$probe_gnv" 2>&1)"; rc_gnv=$?
+    if [[ $rc_gnv -eq 0 && "$out_gnv" == "1.30.8|1.24.0" ]]; then
+        ok "get_nginx_version 正确提取 1.30.8 与 1.24.0 (Ubuntu) 纯版本号"
+    else
+        ng "get_nginx_version 提取异常" "rc=$rc_gnv out=$out_gnv"
+    fi
+
+    # 2. verify_nginx_signing_key 正向与负向校验
+    dummy_ring="${work_nv}/ring.gpg"
+    : >"$dummy_ring"
+    probe_vnsk="$(mktemp)"
+    {
+        cat <<EOF
+$VNSK_SRC
+gpg() { echo "pub   rsa4096 2024-05-29 [SC] 8540A6F18833A80E9C1653A42FD21310B49F6B46"; }
+verify_nginx_signing_key "$dummy_ring" || exit 11
+gpg() { echo "pub   rsa4096 2024-05-29 [SC] DEADBEEF00000000000000000000000000000000"; }
+if verify_nginx_signing_key "$dummy_ring"; then exit 12; fi
+echo "KEY_OK"
+EOF
+    } >"$probe_vnsk"
+    out_vnsk="$(bash "$probe_vnsk" 2>&1)"; rc_vnsk=$?
+    if [[ $rc_vnsk -eq 0 && "$out_vnsk" == "KEY_OK" ]]; then
+        ok "verify_nginx_signing_key 放行官方指纹并拦截伪造指纹"
+    else
+        ng "verify_nginx_signing_key 校验异常" "rc=$rc_vnsk out=$out_vnsk"
+    fi
+
+    # 3. install_or_upgrade_nginx_package 已满足 1.30.8 时跳过 apt
+    probe_iou1="$(mktemp)"
+    {
+        cat <<EOF
+NGINX_MIN_VERSION="1.30.8"
+DRY_RUN=false
+APT_OPTS=""
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+die() { echo "DIE:\$*"; exit 1; }
+dpkg() {
+    if [[ "\${1:-}" == "--compare-versions" ]]; then
+        local v1="\$2" op="\$3" v2="\$4" low
+        low="\$(printf '%s\n%s\n' "\$v1" "\$v2" | sort -V | head -n1)"
+        [[ "\$op" == "ge" && "\$low" == "\$v2" ]]
+        return \$?
+    fi
+    return 0
+}
+get_nginx_version() { echo "1.30.8"; }
+setup_nginx_official_repo() { echo "SHOULD_NOT_RUN"; return 1; }
+apt-get() { echo "SHOULD_NOT_RUN"; return 1; }
+$IOUN_SRC
+install_or_upgrade_nginx_package upgrade
+EOF
+    } >"$probe_iou1"
+    out_iou1="$(bash "$probe_iou1" 2>&1)"; rc_iou1=$?
+    if [[ $rc_iou1 -eq 0 ]] && grep -qF '已满足安全版本要求' <<<"$out_iou1" && ! grep -qF 'SHOULD_NOT_RUN' <<<"$out_iou1"; then
+        ok "install_or_upgrade_nginx_package 在已安装 >= 1.30.8 时幂等跳过"
+    else
+        ng "install_or_upgrade_nginx_package 跳过分支异常" "rc=$rc_iou1 out=$out_iou1"
+    fi
+
+    # 4. install_or_upgrade_nginx_package 在 1.24.0 + DRY_RUN=true 下不执行 apt
+    probe_iou2="$(mktemp)"
+    {
+        cat <<EOF
+NGINX_MIN_VERSION="1.30.8"
+DRY_RUN=true
+APT_OPTS=""
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+die() { echo "DIE:\$*"; exit 1; }
+dpkg() {
+    if [[ "\${1:-}" == "--compare-versions" ]]; then
+        local v1="\$2" op="\$3" v2="\$4" low
+        low="\$(printf '%s\n%s\n' "\$v1" "\$v2" | sort -V | head -n1)"
+        [[ "\$op" == "ge" && "\$low" == "\$v2" ]]
+        return \$?
+    fi
+    return 0
+}
+get_nginx_version() { echo "1.24.0"; }
+setup_nginx_official_repo() { echo "SHOULD_NOT_RUN"; return 1; }
+apt-get() { echo "SHOULD_NOT_RUN"; return 1; }
+$IOUN_SRC
+install_or_upgrade_nginx_package upgrade
+EOF
+    } >"$probe_iou2"
+    out_iou2="$(bash "$probe_iou2" 2>&1)"; rc_iou2=$?
+    if [[ $rc_iou2 -eq 0 ]] && grep -qF '[dry-run]' <<<"$out_iou2" && ! grep -qF 'SHOULD_NOT_RUN' <<<"$out_iou2"; then
+        ok "install_or_upgrade_nginx_package 在 DRY_RUN=true 下不修改系统包"
+    else
+        ng "install_or_upgrade_nginx_package DRY_RUN 分支异常" "rc=$rc_iou2 out=$out_iou2"
+    fi
+
+    # 5. upgrade 模式下源不可达或预下载失败时，绝不卸载或停止现有 Nginx
+    probe_iou3="$(mktemp)"
+    {
+        cat <<EOF
+NGINX_MIN_VERSION="1.30.8"
+DRY_RUN=false
+APT_OPTS=""
+NGINX_SITE_FILE="${work_nv}/inspect.conf"
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+die() { echo "DIE:\$*"; exit 1; }
+dpkg() {
+    if [[ "\${1:-}" == "--compare-versions" ]]; then
+        local v1="\$2" op="\$3" v2="\$4" low
+        low="\$(printf '%s\n%s\n' "\$v1" "\$v2" | sort -V | head -n1)"
+        [[ "\$op" == "ge" && "\$low" == "\$v2" ]]
+        return \$?
+    fi
+    return 0
+}
+get_nginx_version() { echo "1.24.0"; }
+setup_nginx_official_repo() { return 1; }
+apt-get() { echo "BAD_APT:\$*"; return 1; }
+systemctl() { echo "BAD_SYS:\$*"; return 1; }
+$IOUN_SRC
+install_or_upgrade_nginx_package upgrade
+setup_nginx_official_repo() { return 0; }
+install_or_upgrade_nginx_package upgrade
+EOF
+    } >"$probe_iou3"
+    out_iou3="$(bash "$probe_iou3" 2>&1)"; rc_iou3=$?
+    if [[ $rc_iou3 -eq 0 ]] \
+        && grep -qF '无法连接 nginx.org 官方源升级 Nginx' <<<"$out_iou3" \
+        && grep -qF '预下载 nginx.org 官方包失败' <<<"$out_iou3" \
+        && ! grep -qE 'purge|BAD_SYS' <<<"$out_iou3"; then
+        ok "install_or_upgrade_nginx_package 在源/预下载失败时零破坏保留既有 Nginx"
+    else
+        ng "install_or_upgrade_nginx_package 失败降级保护异常" "rc=$rc_iou3 out=$out_iou3"
+    fi
+
+    rm -rf "$work_nv" "$probe_gnv" "$probe_vnsk" "$probe_iou1" "$probe_iou2" "$probe_iou3"
+fi
+
 printf '\n'
 if [[ "$FAIL" -gt 0 ]]; then
     printf '\033[31m失败 %d 项\033[0m，通过 %d 项\n' "$FAIL" "$PASS"

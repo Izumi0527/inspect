@@ -15,6 +15,72 @@ function resolveAppVersion() {
   return require('./package.json').version
 }
 
+function extractOrigin(rawUrl) {
+  if (typeof rawUrl !== 'string') return null
+  const trimmed = rawUrl.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'same-origin') return null
+  try {
+    const parsed = new URL(trimmed)
+    if (
+      parsed.protocol === 'http:' ||
+      parsed.protocol === 'https:' ||
+      parsed.protocol === 'ws:' ||
+      parsed.protocol === 'wss:'
+    ) {
+      return `${parsed.protocol}//${parsed.host}`
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function extractWsOrigin(rawUrl) {
+  const origin = extractOrigin(rawUrl)
+  if (!origin) return null
+  return origin.replace(/^http/i, 'ws')
+}
+
+function buildContentSecurityPolicy() {
+  const isDev = process.env.NODE_ENV === 'development'
+  const dedupe = (items) => [...new Set(items.filter(Boolean))]
+
+  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL
+  const rawWsUrl = process.env.NEXT_PUBLIC_WS_URL
+  const apiOrigin =
+    extractOrigin(rawApiUrl) ?? (isDev && !rawApiUrl?.trim() ? 'http://127.0.0.1:9000' : null)
+  const wsOrigin =
+    extractWsOrigin(rawWsUrl) ?? (isDev && !rawWsUrl?.trim() ? 'ws://127.0.0.1:9000' : null)
+
+  const scriptSrc = ["'self'", "'unsafe-inline'", ...(isDev ? ["'unsafe-eval'"] : [])]
+  const connectSrc = dedupe([
+    "'self'",
+    ...(isDev ? ['ws:', 'wss:'] : ['wss:']),
+    apiOrigin,
+    wsOrigin,
+  ])
+  const frameSrc = dedupe(["'self'", 'blob:', apiOrigin])
+  const formAction = dedupe(["'self'", apiOrigin])
+
+  return [
+    "default-src 'self'",
+    `script-src ${scriptSrc.join(' ')}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    `connect-src ${connectSrc.join(' ')}`,
+    `frame-src ${frameSrc.join(' ')}`,
+    "child-src 'self' blob:",
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "media-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    `form-action ${formAction.join(' ')}`,
+    "frame-ancestors 'self'",
+  ].join('; ')
+}
+
 const nextConfig = {
   // 按环境变量条件开启 standalone 输出（默认未设置时保持原有输出模式，不影响 Windows 安装包与本地 pnpm start）
   ...(process.env.NEXT_OUTPUT_STANDALONE === '1' ? { output: 'standalone' } : {}),
@@ -136,7 +202,7 @@ const nextConfig = {
           },
           {
             key: 'X-Frame-Options',
-            value: 'DENY',
+            value: 'SAMEORIGIN',
           },
           {
             key: 'X-XSS-Protection',
@@ -145,6 +211,18 @@ const nextConfig = {
           {
             key: 'Referrer-Policy',
             value: 'strict-origin-when-cross-origin',
+          },
+          {
+            key: 'X-Permitted-Cross-Domain-Policies',
+            value: 'none',
+          },
+          {
+            key: 'X-Download-Options',
+            value: 'noopen',
+          },
+          {
+            key: 'Content-Security-Policy',
+            value: buildContentSecurityPolicy(),
           },
         ],
       },
