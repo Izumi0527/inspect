@@ -29,21 +29,46 @@ type WriteResult struct {
 }
 
 type MetricsWriter struct {
-	db           *gorm.DB
-	wsManager    *ws.Manager
-	logger       *zap.Logger
-	cache        *MetricsCache
-	engineHealth *EngineHealthTracker
+	db              *gorm.DB
+	wsManager       *ws.Manager
+	logger          *zap.Logger
+	cache           *MetricsCache
+	engineHealth    *EngineHealthTracker
+	liveTableCache  *liveSNMPTableCache
+	snmpTableWalkFn SNMPTableWalkFn
 }
 
 func NewMetricsWriter(db *gorm.DB, wsManager *ws.Manager, logger *zap.Logger) *MetricsWriter {
 	return &MetricsWriter{
-		db:           db,
-		wsManager:    wsManager,
-		logger:       logger,
-		cache:        nil, // 缓存需要单独设置
-		engineHealth: NewEngineHealthTracker(),
+		db:              db,
+		wsManager:       wsManager,
+		logger:          logger,
+		cache:           nil, // 缓存需要单独设置
+		engineHealth:    NewEngineHealthTracker(),
+		liveTableCache:  newLiveSNMPTableCache(),
+		snmpTableWalkFn: defaultSNMPTableWalk,
 	}
+}
+
+// SetSNMPTableWalkFn 覆盖实时 SNMP 表采集函数，仅供测试注入。
+func (w *MetricsWriter) SetSNMPTableWalkFn(fn SNMPTableWalkFn) {
+	if w != nil {
+		w.snmpTableWalkFn = fn
+	}
+}
+
+func (w *MetricsWriter) snmpWalker() SNMPTableWalkFn {
+	if w != nil && w.snmpTableWalkFn != nil {
+		return w.snmpTableWalkFn
+	}
+	return defaultSNMPTableWalk
+}
+
+func (w *MetricsWriter) tableCache() *liveSNMPTableCache {
+	if w == nil {
+		return nil
+	}
+	return w.liveTableCache
 }
 
 // EngineHealthTracker 返回指标写入器关联的采集引擎健康追踪器。

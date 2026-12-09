@@ -167,6 +167,17 @@ jest.mock('@/features/monitoring/api/monitoring-config.api', () => ({
   unsnoozeAlert: jest.fn(),
 }))
 
+jest.mock('@/features/monitoring/api/monitoring-network-tables.api', () => ({
+  SWITCH_TABLE_DEVICES_QUERY_KEY: 'monitoring-switch-table-devices',
+  SWITCH_TABLES_QUERY_KEY: 'monitoring-switch-tables',
+  WLAN_CONTROLLERS_QUERY_KEY: 'monitoring-wlan-controllers',
+  WLAN_APS_QUERY_KEY: 'monitoring-wlan-aps',
+  listSwitchTableDevices: jest.fn().mockResolvedValue([]),
+  getDeviceSwitchTables: jest.fn(),
+  listWlanControllers: jest.fn().mockResolvedValue([]),
+  getDeviceWlanAPs: jest.fn(),
+}))
+
 jest.mock('@/features/devices/api/devices.api', () => ({
   DEVICE_GROUPS_QUERY_KEY: ['device-groups'],
   getDeviceGroups: jest.fn(),
@@ -236,7 +247,7 @@ function renderView() {
   )
 }
 
-describe('MonitoringView 6-Tab 外壳、引擎健康浮层与值班投屏模式', () => {
+describe('MonitoringView 8-Tab 外壳、引擎健康浮层与值班投屏模式', () => {
   beforeEach(() => {
     localStorage.clear()
     mockSearchParamsString = ''
@@ -322,7 +333,7 @@ describe('MonitoringView 6-Tab 外壳、引擎健康浮层与值班投屏模式'
     })
   })
 
-  it('渲染 6 个去黑话中文 Tab 并支持点击切换与 URL 查询参数同步', async () => {
+  it('渲染 8 个去黑话中文 Tab 并支持点击切换与 URL 查询参数同步', async () => {
     const user = userEvent.setup()
     renderView()
 
@@ -330,6 +341,8 @@ describe('MonitoringView 6-Tab 外壳、引擎健康浮层与值班投屏模式'
       '总览大屏',
       '设备监控',
       '实时指标明细',
+      'ARP/MAC 地址表',
+      '无线 AP 监控',
       '监控方案',
       '告警规则',
       '计划维护',
@@ -342,6 +355,16 @@ describe('MonitoringView 6-Tab 外壳、引擎健康浮层与值班投屏模式'
     for (const jargon of ['LLD', 'Ad-hoc', 'Hysteresis', '{$']) {
       expect(screen.queryByText(new RegExp(jargon.replace('{', '\\{'), 'i'))).not.toBeInTheDocument()
     }
+
+    await user.click(screen.getByRole('tab', { name: 'ARP/MAC 地址表' }))
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalledWith('/monitoring?tab=arp-mac', { scroll: false })
+    })
+
+    await user.click(screen.getByRole('tab', { name: '无线 AP 监控' }))
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalledWith('/monitoring?tab=wlan-ap', { scroll: false })
+    })
 
     await user.click(screen.getByRole('tab', { name: '监控方案' }))
     await waitFor(() => {

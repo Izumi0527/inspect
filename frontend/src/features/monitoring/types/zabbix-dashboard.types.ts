@@ -6,6 +6,8 @@ export type MonitoringTabKey =
   | 'overview'
   | 'hosts'
   | 'latest'
+  | 'arp-mac'
+  | 'wlan-ap'
   | 'templates'
   | 'triggers'
   | 'maintenance'

@@ -8,6 +8,8 @@ const VALID_TABS: ReadonlySet<MonitoringTabKey> = new Set([
   'overview',
   'hosts',
   'latest',
+  'arp-mac',
+  'wlan-ap',
   'templates',
   'triggers',
   'maintenance',

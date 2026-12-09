@@ -7,6 +7,10 @@ import { usePermission } from '@/lib/contexts/auth-context'
 import { Permission } from '@/lib/types/auth.types'
 import { useWebSocket, useWebSocketEvent, WebSocketEvents } from '@/lib/websocket'
 import { MONITORING_TOPN_QUERY_KEY } from '../api/monitoring-hosts.api'
+import {
+  SWITCH_TABLES_QUERY_KEY,
+  WLAN_APS_QUERY_KEY,
+} from '../api/monitoring-network-tables.api'
 import { LATEST_DATA_QUERY_KEY } from '../components/latest/latestDataHelpers'
 import { useMonitoringV2 } from './useMonitoringV2'
 import { INTERFACE_TRAFFIC_QUERY_KEY } from './useDeviceInterfaceTraffic'
@@ -215,6 +219,8 @@ export function useMonitoringPage(): UseMonitoringPageFullResult {
     void queryClient.invalidateQueries({ queryKey: [MONITORING_TOPN_QUERY_KEY] })
     void queryClient.invalidateQueries({ queryKey: [LATEST_DATA_QUERY_KEY] })
     void queryClient.invalidateQueries({ queryKey: [MONITORING_HOSTS_QUERY_KEY] })
+    void queryClient.invalidateQueries({ queryKey: [SWITCH_TABLES_QUERY_KEY] })
+    void queryClient.invalidateQueries({ queryKey: [WLAN_APS_QUERY_KEY] })
     void queryClient.invalidateQueries({ queryKey: ['monitoring-host-detail'] })
     nav.resetKioskCountdown()
     return refetchV2()

@@ -20,6 +20,7 @@ import { HostDetailDrawer } from './hosts/HostDetailDrawer'
 import { HostsMatrixTab } from './hosts/HostsMatrixTab'
 import { LatestDataTab } from './latest/LatestDataTab'
 import { MaintenanceTab } from './maintenance/MaintenanceTab'
+import { SwitchAddressTableTab, WlanApMonitorTab } from './network-tables'
 import { TemplatesTab } from './templates/TemplatesTab'
 import { TriggersTab } from './triggers/TriggersTab'
 import {
@@ -34,6 +35,8 @@ const MONITORING_TABS: ReadonlyArray<{ key: MonitoringTabKey; label: string }> =
   { key: 'overview', label: '总览大屏' },
   { key: 'hosts', label: '设备监控' },
   { key: 'latest', label: '实时指标明细' },
+  { key: 'arp-mac', label: 'ARP/MAC 地址表' },
+  { key: 'wlan-ap', label: '无线 AP 监控' },
   { key: 'templates', label: '监控方案' },
   { key: 'triggers', label: '告警规则' },
   { key: 'maintenance', label: '计划维护' },
@@ -253,6 +256,20 @@ export function MonitoringView() {
           <LatestDataTab
             activeGroupId={page.activeGroupId}
             selectedDeviceIds={page.deviceIds}
+            onSelectHost={(id) => page.setSelectedHostId(id)}
+          />
+        </TabsPrimitive.Content>
+
+        <TabsPrimitive.Content value="arp-mac" className="focus-visible:outline-none">
+          <SwitchAddressTableTab
+            activeGroupId={page.activeGroupId}
+            onSelectHost={(id) => page.setSelectedHostId(id)}
+          />
+        </TabsPrimitive.Content>
+
+        <TabsPrimitive.Content value="wlan-ap" className="focus-visible:outline-none">
+          <WlanApMonitorTab
+            activeGroupId={page.activeGroupId}
             onSelectHost={(id) => page.setSelectedHostId(id)}
           />
         </TabsPrimitive.Content>
