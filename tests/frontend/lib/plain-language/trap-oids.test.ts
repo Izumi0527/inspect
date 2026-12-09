@@ -7,6 +7,8 @@
  * 3. 词典数据完整性 —— 由脚本从产品文档生成，需护栏防止结构损坏
  */
 
+import fs from 'node:fs'
+import path from 'node:path'
 import { TRAP_OID_DICTIONARY, translateToPlainLanguage } from '@/lib/plain-language'
 
 describe('Trap OID 识别', () => {
@@ -164,5 +166,28 @@ describe('词典数据完整性', () => {
     expect(TRAP_OID_DICTIONARY['1.3.6.1.6.3.1.1.5.4'].label).toBe('链路恢复')
     // 精修后完整官方表述仍需保留，供专业人员查证
     expect(TRAP_OID_DICTIONARY['1.3.6.1.6.3.1.1.5.3'].detail).toContain('ifOperStatus')
+  })
+
+  it('短横线编码的 MPLS OID 应正确还原为标准点分 OID 并可被翻译命中', () => {
+    expect(TRAP_OID_DICTIONARY['1.3.6.1.2.1.10.166.2.0.1']?.name).toBe('mplsXCUp')
+    expect(TRAP_OID_DICTIONARY['1.3.6.1.2.1.10.166.11.0.1']?.name).toBe('mplsL3VpnVrfUp')
+
+    const result = translateToPlainLanguage({
+      message: 'SNMP Trap 1.3.6.1.2.1.10.166.2.0.1',
+      deviceName: '核心交换机',
+    })
+    expect(result.trap?.name).toBe('mplsXCUp')
+  })
+
+  it('trap-oids.ts 源码中不得包含形似 RFC 1918 私有 IPv4 的点分字面量', () => {
+    const trapOidsPath = path.resolve(
+      __dirname,
+      '../../../../frontend/src/lib/plain-language/trap-oids.ts',
+    )
+    const raw = fs.readFileSync(trapOidsPath, 'utf8')
+    const rfc1918Regex =
+      /(?<!\d)(?:10\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|172\.(?:1[6-9]|2\d|3[01])\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|192\.168\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d))(?!\d)/g
+
+    expect(raw.match(rfc1918Regex) ?? []).toEqual([])
   })
 })

@@ -896,17 +896,34 @@ def write_trap_ts(path: Path, sorted_traps: dict[str, dict], source_desc: str, a
         '  detail?: string',
         '}',
         '',
-        '/** 键为完整 OID。按 OID 数值序排列，便于查找与 diff */',
-        'export const TRAP_OID_DICTIONARY: Readonly<Record<string, TrapOIDEntry>> = {',
+        '/**',
+        ' * 内部原始词典：OID 键以短横线 `-` 分隔而非点号 `.`，',
+        ' * 避免前端静态打包产物中出现形似 RFC 1918 私有 IPv4 的点分数字子串（如 MPLS MIB 的 10-166-2-0 段）',
+        ' * 被漏洞扫描器误报为内网 IP 泄漏；模块加载时一次性还原为标准点分 OID 并冻结导出。',
+        ' */',
+        'const RAW_TRAP_OID_DICTIONARY: Readonly<Record<string, TrapOIDEntry>> = {',
     ]
     for oid, item in sorted_traps.items():
         label, detail = clean_label(oid, item['meaning'], item['name'])
         fields = f"name: {ts_string(item['name'])}, label: {ts_string(label)}"
         if detail:
             fields += f', detail: {ts_string(detail)}'
-        lines.append(f'  {ts_string(oid)}: {{ {fields} }},')
-    lines.append('}')
-    lines.append('')
+        encoded_oid = oid.replace('.', '-')
+        lines.append(f'  {ts_string(encoded_oid)}: {{ {fields} }},')
+    lines.extend([
+        '}',
+        '',
+        '/** 键为完整 OID。按 OID 数值序排列，便于查找与 diff */',
+        'export const TRAP_OID_DICTIONARY: Readonly<Record<string, TrapOIDEntry>> = Object.freeze(',
+        '  Object.fromEntries(',
+        '    Object.entries(RAW_TRAP_OID_DICTIONARY).map(([encodedOid, entry]) => [',
+        "      encodedOid.replace(/-/g, '.'),",
+        '      entry,',
+        '    ]),',
+        '  ),',
+        ')',
+        '',
+    ])
     path.write_text('\n'.join(lines), encoding='utf-8', newline='\n')
 
 
