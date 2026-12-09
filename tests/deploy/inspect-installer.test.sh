@@ -2020,9 +2020,10 @@ fi
 
 GNV_SRC="$(extract_fn get_nginx_version)"
 VNSK_SRC="$(extract_fn verify_nginx_signing_key)"
+MLNS_SRC="$(extract_fn migrate_legacy_nginx_site_if_needed)"
 IOUN_SRC="$(extract_fn install_or_upgrade_nginx_package)"
 
-if [[ -z "$GNV_SRC" || -z "$VNSK_SRC" || -z "$IOUN_SRC" ]]; then
+if [[ -z "$GNV_SRC" || -z "$VNSK_SRC" || -z "$MLNS_SRC" || -z "$IOUN_SRC" ]]; then
     ng "未能提取 Nginx 版本检查或安装升级函数"
 else
     work_nv="$(mktemp -d)"
@@ -2074,6 +2075,12 @@ EOF
 NGINX_MIN_VERSION="1.30.8"
 DRY_RUN=false
 APT_OPTS=""
+NGINX_SITE_FILE="${work_nv}/no_site.conf"
+NGINX_LEGACY_SITE_AVAILABLE="${work_nv}/no_legacy_avail"
+NGINX_LEGACY_SITE_ENABLED="${work_nv}/no_legacy_enabled"
+NGINX_MAIN_CONF="${work_nv}/no_nginx.conf"
+NGINX_DEFAULT_CONF="${work_nv}/no_default.conf"
+info() { echo "INFO:\$*"; }
 dim() { echo "DIM:\$*"; }
 warn() { echo "WARN:\$*"; }
 success() { echo "SUCCESS:\$*"; }
@@ -2090,6 +2097,7 @@ dpkg() {
 get_nginx_version() { echo "1.30.8"; }
 setup_nginx_official_repo() { echo "SHOULD_NOT_RUN"; return 1; }
 apt-get() { echo "SHOULD_NOT_RUN"; return 1; }
+$MLNS_SRC
 $IOUN_SRC
 install_or_upgrade_nginx_package upgrade
 EOF
@@ -2176,7 +2184,244 @@ EOF
         ng "install_or_upgrade_nginx_package 失败降级保护异常" "rc=$rc_iou3 out=$out_iou3"
     fi
 
-    rm -rf "$work_nv" "$probe_gnv" "$probe_vnsk" "$probe_iou1" "$probe_iou2" "$probe_iou3"
+    # 6. migrate_legacy_nginx_site_if_needed 迁移、跳过、幂等与符号链接拒绝校验
+    mig_dir="${work_nv}/mig"
+    mkdir -p "${mig_dir}/conf.d" "${mig_dir}/sites-available" "${mig_dir}/sites-enabled"
+    printf 'server { listen 80; server_name old.example.com; }\n' >"${mig_dir}/sites-available/inspect"
+    printf 'server { listen 80 default_server; }\n' >"${mig_dir}/conf.d/default.conf"
+    ln -s "${mig_dir}/sites-available/inspect" "${mig_dir}/sites-enabled/inspect"
+    printf 'http {\n    include /etc/nginx/conf.d/*.conf;\n}\n' >"${mig_dir}/nginx.conf"
+
+    probe_mig1="$(mktemp)"
+    {
+        cat <<EOF
+set -Eeuo pipefail
+DRY_RUN=false
+NGINX_MAIN_CONF="${mig_dir}/nginx.conf"
+NGINX_DEFAULT_CONF="${mig_dir}/conf.d/default.conf"
+NGINX_SITE_FILE="${mig_dir}/conf.d/inspect.conf"
+NGINX_LEGACY_SITE_AVAILABLE="${mig_dir}/sites-available/inspect"
+NGINX_LEGACY_SITE_ENABLED="${mig_dir}/sites-enabled/inspect"
+info() { echo "INFO:\$*"; }
+dim() { echo "DIM:\$*"; }
+die() { echo "DIE:\$*"; exit 1; }
+$MLNS_SRC
+migrate_legacy_nginx_site_if_needed
+EOF
+    } >"$probe_mig1"
+    out_mig1="$(bash "$probe_mig1" 2>&1)"; rc_mig1=$?
+    if [[ $rc_mig1 -eq 0 ]] \
+        && [[ -f "${mig_dir}/conf.d/inspect.conf" ]] \
+        && grep -qF 'old.example.com' "${mig_dir}/conf.d/inspect.conf" \
+        && [[ ! -e "${mig_dir}/conf.d/default.conf" ]] \
+        && [[ ! -e "${mig_dir}/sites-enabled/inspect" && ! -L "${mig_dir}/sites-enabled/inspect" ]]; then
+        ok "migrate_legacy_nginx_site_if_needed 在 conf.d 布局下自动迁移旧站点并清理 default.conf 与 sites-enabled/inspect"
+    else
+        ng "migrate_legacy_nginx_site_if_needed 正向迁移异常" "rc=$rc_mig1 out=$out_mig1"
+    fi
+
+    # 6b. nginx.conf 包含 sites-enabled -> 跳过不迁移
+    mig_se="${work_nv}/mig_se"
+    mkdir -p "${mig_se}/conf.d" "${mig_se}/sites-available"
+    printf 'server { listen 80; }\n' >"${mig_se}/sites-available/inspect"
+    printf 'http {\n    include /etc/nginx/conf.d/*.conf;\n    include /etc/nginx/sites-enabled/*;\n}\n' >"${mig_se}/nginx.conf"
+    probe_mig2="$(mktemp)"
+    {
+        cat <<EOF
+set -Eeuo pipefail
+DRY_RUN=false
+NGINX_MAIN_CONF="${mig_se}/nginx.conf"
+NGINX_DEFAULT_CONF="${mig_se}/conf.d/default.conf"
+NGINX_SITE_FILE="${mig_se}/conf.d/inspect.conf"
+NGINX_LEGACY_SITE_AVAILABLE="${mig_se}/sites-available/inspect"
+NGINX_LEGACY_SITE_ENABLED="${mig_se}/sites-enabled/inspect"
+info() { echo "INFO:\$*"; }
+dim() { echo "DIM:\$*"; }
+die() { echo "DIE:\$*"; exit 1; }
+$MLNS_SRC
+migrate_legacy_nginx_site_if_needed
+EOF
+    } >"$probe_mig2"
+    out_mig2="$(bash "$probe_mig2" 2>&1)"; rc_mig2=$?
+    if [[ $rc_mig2 -eq 0 && ! -e "${mig_se}/conf.d/inspect.conf" ]]; then
+        ok "migrate_legacy_nginx_site_if_needed 在 nginx.conf 包含 sites-enabled 时跳过迁移"
+    else
+        ng "migrate_legacy_nginx_site_if_needed sites-enabled 跳过保护异常" "rc=$rc_mig2 out=$out_mig2"
+    fi
+
+    # 6c. conf.d/inspect.conf 已存在 -> 幂等跳过不覆盖
+    mig_idem="${work_nv}/mig_idem"
+    mkdir -p "${mig_idem}/conf.d" "${mig_idem}/sites-available"
+    printf 'NEW_CONTENT\n' >"${mig_idem}/conf.d/inspect.conf"
+    printf 'OLD_CONTENT\n' >"${mig_idem}/sites-available/inspect"
+    printf 'http {\n    include /etc/nginx/conf.d/*.conf;\n}\n' >"${mig_idem}/nginx.conf"
+    probe_mig3="$(mktemp)"
+    {
+        cat <<EOF
+set -Eeuo pipefail
+DRY_RUN=false
+NGINX_MAIN_CONF="${mig_idem}/nginx.conf"
+NGINX_DEFAULT_CONF="${mig_idem}/conf.d/default.conf"
+NGINX_SITE_FILE="${mig_idem}/conf.d/inspect.conf"
+NGINX_LEGACY_SITE_AVAILABLE="${mig_idem}/sites-available/inspect"
+NGINX_LEGACY_SITE_ENABLED="${mig_idem}/sites-enabled/inspect"
+info() { echo "INFO:\$*"; }
+dim() { echo "DIM:\$*"; }
+die() { echo "DIE:\$*"; exit 1; }
+$MLNS_SRC
+migrate_legacy_nginx_site_if_needed
+EOF
+    } >"$probe_mig3"
+    out_mig3="$(bash "$probe_mig3" 2>&1)"; rc_mig3=$?
+    if [[ $rc_mig3 -eq 0 ]] && grep -qF 'NEW_CONTENT' "${mig_idem}/conf.d/inspect.conf" && ! grep -qF 'OLD_CONTENT' "${mig_idem}/conf.d/inspect.conf"; then
+        ok "migrate_legacy_nginx_site_if_needed 在 conf.d/inspect.conf 已存在时幂等跳过不覆盖"
+    else
+        ng "migrate_legacy_nginx_site_if_needed 幂等覆盖保护异常" "rc=$rc_mig3 out=$out_mig3"
+    fi
+
+    # 6d. sites-available/inspect 为符号链接 -> 拒绝迁移
+    mig_sym="${work_nv}/mig_sym"
+    mkdir -p "${mig_sym}/conf.d" "${mig_sym}/sites-available"
+    printf 'SECRET\n' >"${mig_sym}/secret.txt"
+    ln -s "${mig_sym}/secret.txt" "${mig_sym}/sites-available/inspect"
+    printf 'http {\n    include /etc/nginx/conf.d/*.conf;\n}\n' >"${mig_sym}/nginx.conf"
+    probe_mig4="$(mktemp)"
+    {
+        cat <<EOF
+set -Eeuo pipefail
+DRY_RUN=false
+NGINX_MAIN_CONF="${mig_sym}/nginx.conf"
+NGINX_DEFAULT_CONF="${mig_sym}/conf.d/default.conf"
+NGINX_SITE_FILE="${mig_sym}/conf.d/inspect.conf"
+NGINX_LEGACY_SITE_AVAILABLE="${mig_sym}/sites-available/inspect"
+NGINX_LEGACY_SITE_ENABLED="${mig_sym}/sites-enabled/inspect"
+info() { echo "INFO:\$*"; }
+dim() { echo "DIM:\$*"; }
+die() { echo "DIE:\$*"; exit 1; }
+$MLNS_SRC
+migrate_legacy_nginx_site_if_needed
+EOF
+    } >"$probe_mig4"
+    out_mig4="$(bash "$probe_mig4" 2>&1)"; rc_mig4=$?
+    if [[ $rc_mig4 -eq 0 && ! -e "${mig_sym}/conf.d/inspect.conf" && ! -L "${mig_sym}/conf.d/inspect.conf" ]]; then
+        ok "migrate_legacy_nginx_site_if_needed 在 sites-available/inspect 为符号链接时拒绝迁移"
+    else
+        ng "migrate_legacy_nginx_site_if_needed 符号链接拒绝保护异常" "rc=$rc_mig4 out=$out_mig4"
+    fi
+
+    # 7. install_or_upgrade_nginx_package upgrade 在 >= 1.30.8 与 nginx-common rc 状态两种场景均触发迁移
+    mig_upg1="${work_nv}/mig_upg1"
+    mkdir -p "${mig_upg1}/conf.d" "${mig_upg1}/sites-available" "${mig_upg1}/sites-enabled"
+    printf 'server { listen 80; server_name already130.example.com; }\n' >"${mig_upg1}/sites-available/inspect"
+    printf 'http {\n    include /etc/nginx/conf.d/*.conf;\n}\n' >"${mig_upg1}/nginx.conf"
+    probe_iou4="$(mktemp)"
+    {
+        cat <<EOF
+set -Eeuo pipefail
+NGINX_MIN_VERSION="1.30.8"
+DRY_RUN=false
+APT_OPTS=""
+NGINX_MAIN_CONF="${mig_upg1}/nginx.conf"
+NGINX_DEFAULT_CONF="${mig_upg1}/conf.d/default.conf"
+NGINX_SITE_FILE="${mig_upg1}/conf.d/inspect.conf"
+NGINX_LEGACY_SITE_AVAILABLE="${mig_upg1}/sites-available/inspect"
+NGINX_LEGACY_SITE_ENABLED="${mig_upg1}/sites-enabled/inspect"
+info() { echo "INFO:\$*"; }
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+die() { echo "DIE:\$*"; exit 1; }
+dpkg() {
+    if [[ "\${1:-}" == "--compare-versions" ]]; then
+        local v1="\$2" op="\$3" v2="\$4" low
+        low="\$(printf '%s\n%s\n' "\$v1" "\$v2" | sort -V | head -n1)"
+        [[ "\$op" == "ge" && "\$low" == "\$v2" ]]
+        return \$?
+    fi
+    return 0
+}
+get_nginx_version() { echo "1.30.8"; }
+nginx() { echo "NGINX:\$*" >>"${mig_upg1}/nginx.log"; return 0; }
+systemctl() { echo "SYS:\$*"; return 0; }
+setup_nginx_official_repo() { echo "SHOULD_NOT_RUN"; return 1; }
+apt-get() { echo "SHOULD_NOT_RUN"; return 1; }
+$MLNS_SRC
+$IOUN_SRC
+install_or_upgrade_nginx_package upgrade
+EOF
+    } >"$probe_iou4"
+    out_iou4="$(bash "$probe_iou4" 2>&1)"; rc_iou4=$?
+    if [[ $rc_iou4 -eq 0 ]] \
+        && [[ -f "${mig_upg1}/conf.d/inspect.conf" ]] \
+        && grep -qF 'already130.example.com' "${mig_upg1}/conf.d/inspect.conf" \
+        && grep -qF 'NGINX:-t' "${mig_upg1}/nginx.log" \
+        && grep -qF 'SYS:reload-or-restart nginx' <<<"$out_iou4"; then
+        ok "install_or_upgrade_nginx_package upgrade 在已是 >= 1.30.8 时触发旧站点迁移与重载"
+    else
+        ng "install_or_upgrade_nginx_package >= 1.30.8 迁移异常" "rc=$rc_iou4 out=$out_iou4"
+    fi
+
+    mig_upg2="${work_nv}/mig_upg2"
+    mkdir -p "${mig_upg2}/conf.d" "${mig_upg2}/sites-available" "${mig_upg2}/sites-enabled"
+    printf 'server { listen 80; server_name rc-upgrade.example.com; }\n' >"${mig_upg2}/sites-available/inspect"
+    printf 'http {\n    include /etc/nginx/conf.d/*.conf;\n}\n' >"${mig_upg2}/nginx.conf"
+    ver_state="${mig_upg2}/ver"
+    echo "1.24.0" >"$ver_state"
+    probe_iou5="$(mktemp)"
+    {
+        cat <<EOF
+set -Eeuo pipefail
+NGINX_MIN_VERSION="1.30.8"
+DRY_RUN=false
+APT_OPTS=""
+NGINX_MAIN_CONF="${mig_upg2}/nginx.conf"
+NGINX_DEFAULT_CONF="${mig_upg2}/conf.d/default.conf"
+NGINX_SITE_FILE="${mig_upg2}/conf.d/inspect.conf"
+NGINX_LEGACY_SITE_AVAILABLE="${mig_upg2}/sites-available/inspect"
+NGINX_LEGACY_SITE_ENABLED="${mig_upg2}/sites-enabled/inspect"
+info() { echo "INFO:\$*"; }
+dim() { echo "DIM:\$*"; }
+warn() { echo "WARN:\$*"; }
+success() { echo "SUCCESS:\$*"; }
+die() { echo "DIE:\$*"; exit 1; }
+dpkg() {
+    if [[ "\${1:-}" == "--compare-versions" ]]; then
+        local v1="\$2" op="\$3" v2="\$4" low
+        low="\$(printf '%s\n%s\n' "\$v1" "\$v2" | sort -V | head -n1)"
+        [[ "\$op" == "ge" && "\$low" == "\$v2" ]]
+        return \$?
+    fi
+    return 0
+}
+dpkg-query() { echo "deinstall ok config-files"; return 0; }
+get_nginx_version() { cat "$ver_state"; }
+setup_nginx_official_repo() { return 0; }
+apt-get() {
+    if [[ "\$*" == *"install -y -q nginx"* ]]; then
+        echo "1.30.8" >"$ver_state"
+    fi
+    return 0
+}
+nginx() { echo "NGINX:\$*" >>"${mig_upg2}/nginx.log"; return 0; }
+systemctl() { echo "SYS:\$*"; return 0; }
+$MLNS_SRC
+$IOUN_SRC
+install_or_upgrade_nginx_package upgrade
+EOF
+    } >"$probe_iou5"
+    out_iou5="$(bash "$probe_iou5" 2>&1)"; rc_iou5=$?
+    if [[ $rc_iou5 -eq 0 ]] \
+        && [[ -f "${mig_upg2}/conf.d/inspect.conf" ]] \
+        && grep -qF 'rc-upgrade.example.com' "${mig_upg2}/conf.d/inspect.conf" \
+        && grep -qF 'NGINX:-t' "${mig_upg2}/nginx.log" \
+        && grep -qF 'SYS:reload-or-restart nginx' <<<"$out_iou5"; then
+        ok "install_or_upgrade_nginx_package upgrade 在 nginx-common 为 rc 状态时触发旧站点迁移"
+    else
+        ng "install_or_upgrade_nginx_package rc 状态迁移异常" "rc=$rc_iou5 out=$out_iou5"
+    fi
+
+    rm -rf "$work_nv" "$probe_gnv" "$probe_vnsk" "$probe_iou1" "$probe_iou2" "$probe_iou3" \
+        "$probe_mig1" "$probe_mig2" "$probe_mig3" "$probe_mig4" "$probe_iou4" "$probe_iou5"
 fi
 
 printf '\n'

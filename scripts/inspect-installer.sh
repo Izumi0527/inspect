@@ -1298,12 +1298,54 @@ PREFEOF
             && dpkg --compare-versions "$cand_ver" ge "$NGINX_MIN_VERSION"
     }
 
+    migrate_legacy_nginx_site_if_needed() {
+        local reload_after="${1:-}"
+        local main_conf="${NGINX_MAIN_CONF:-/etc/nginx/nginx.conf}"
+        local default_conf="${NGINX_DEFAULT_CONF:-/etc/nginx/conf.d/default.conf}"
+
+        [[ -n "${NGINX_SITE_FILE:-}" ]] || return 0
+        if [[ -e "$NGINX_SITE_FILE" || -L "$NGINX_SITE_FILE" ]]; then
+            return 0
+        fi
+        if [[ -z "${NGINX_LEGACY_SITE_AVAILABLE:-}" || ! -f "$NGINX_LEGACY_SITE_AVAILABLE" || -L "$NGINX_LEGACY_SITE_AVAILABLE" ]]; then
+            return 0
+        fi
+        [[ -f "$main_conf" ]] || return 0
+        if grep -qE '^[[:space:]]*([^#]*[[:space:];{])?include[[:space:]]+[^#;]*sites-enabled' "$main_conf" 2>/dev/null; then
+            return 0
+        fi
+        if ! grep -qE '^[[:space:]]*([^#]*[[:space:];{])?include[[:space:]]+[^#;]*conf\.d' "$main_conf" 2>/dev/null; then
+            return 0
+        fi
+        if [[ "${DRY_RUN:-false}" == true ]]; then
+            dim "[dry-run] 迁移旧 Nginx 站点配置: ${NGINX_LEGACY_SITE_AVAILABLE} -> ${NGINX_SITE_FILE}"
+            return 0
+        fi
+
+        mkdir -p "$(dirname "$NGINX_SITE_FILE")"
+        cp -a "$NGINX_LEGACY_SITE_AVAILABLE" "$NGINX_SITE_FILE"
+        rm -f "$default_conf" "${NGINX_LEGACY_SITE_ENABLED:-/etc/nginx/sites-enabled/inspect}" 2>/dev/null || true
+
+        if [[ "$reload_after" == "--reload" ]]; then
+            if ! nginx -t >/dev/null 2>&1; then
+                rm -f "$NGINX_SITE_FILE" 2>/dev/null || true
+                die "迁移旧站点配置后 nginx -t 校验失败"
+            fi
+            systemctl enable nginx >/dev/null 2>&1 || true
+            systemctl reload-or-restart nginx || die "迁移旧站点配置后重启 Nginx 失败"
+        fi
+        info "已迁移旧 Nginx 站点配置至 ${NGINX_SITE_FILE}"
+    }
+
     install_or_upgrade_nginx_package() {
         local mode="${1:-install}"
         local cur_ver
         cur_ver="$(get_nginx_version)"
         if [[ -n "$cur_ver" ]] && dpkg --compare-versions "$cur_ver" ge "$NGINX_MIN_VERSION"; then
             dim "  Nginx ${cur_ver} 已满足安全版本要求（>= ${NGINX_MIN_VERSION}）"
+            if [[ "$mode" == "upgrade" ]]; then
+                migrate_legacy_nginx_site_if_needed --reload
+            fi
             return 0
         fi
 
@@ -1380,6 +1422,7 @@ PREFEOF
         fi
 
         if [[ "$mode" == "upgrade" ]]; then
+            migrate_legacy_nginx_site_if_needed
             nginx -t >/dev/null 2>&1 || die "迁移至 nginx.org 官方包后 nginx -t 校验失败"
             systemctl enable nginx >/dev/null 2>&1 || true
             systemctl reload-or-restart nginx || die "迁移至 nginx.org 官方包后重启 Nginx 失败"
