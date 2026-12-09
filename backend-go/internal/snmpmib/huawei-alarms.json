@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "source": "Huawei V200R024C00 + FutureMatrix V200R025C00 + huawei-alarms-v600-supplement.json",
+ "source": "Huawei V200R024C00 + FutureMatrix V200R025C00 + WLAN AC/AP V200R022C00 + S1720/S2700/S5700/S6720 V200R011C10 + huawei-alarms-v600-supplement.json",
  "generator": "scripts/mib/extract-huawei-knowledge.py",
  "severity_varbinds": {
   "1.3.6.1.4.1.2011.5.25.129.1.1": {
@@ -746,6 +746,228 @@
     "traceRouteResultsIpTgtAddr"
    ],
    "cleared": true
+  },
+  "1.3.6.1.2.1.138.0.1": {
+   "name": "isisDatabaseOverload",
+   "mib": "ISIS-RFC-MIB",
+   "level": "critical",
+   "facility": "routing",
+   "meaning": "在配置或去配置set-overload命令时会产生此告警。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisSysLevelState"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.2": {
+   "name": "isisManualAddressDrops",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当一个为该系统手动配置的区域地址在路由计算中被忽略时产生该告警。isisNotificationAreaAddress节点描述了被忽略的区域。 该事件产生的次数通过isisSysManAddrDropFromAreas节点计数。该节点是边缘触发，直到用于之前路由计算的地址被丢弃才会重新产生该告警。",
+   "vars": [
+    "isisNotificationAreaAddress"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.3": {
+   "name": "isisCorruptedLSPDetected",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当发现内存中的一个LSP损坏时产生该告警。该事件产生的次数通过isisSysCorrLSPs节点计数。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisPduLspId"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.4": {
+   "name": "isisAttemptToExceedMaxSequence",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当产生的LSP的序列号超过32位的序列号最大值时，需要清除并等待重新发布该LSP。由于这些事件不会迅速产生，每次序列号超过最大值时产生该告警。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisPduLspId"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.5": {
+   "name": "isisIDLenMismatch",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当接收到System ID长度不匹配的PDU时产生该告警。该告警包含一个标识接收该PDU的接口索引，PDU头可以帮助网络管理者识别错误源。 该告警为边缘触发。不应从同一个源发送两次关于一个PDU的告警。可能由代理基于接口或一些MAC层信息来决定是否产生该告警。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisPduFieldLen",
+    "isisNotificationCircIfIndex",
+    "isisPduFragment"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.6": {
+   "name": "isisMaxAreaAddressesMismatch",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当接收到最大区域地址数字段不相同的PDU的时产生。 该节点包含报文头，可用于帮助网络管理者识别错误源。该告警为边缘触发。不应从同一个源发送两次关于一个PDU的告警。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisPduMaxAreaAddress",
+    "isisNotificationCircIfIndex",
+    "isisPduFragment"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.7": {
+   "name": "isisOwnLSPPurge",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当接收到一个生存时间为0，并且系统ID为本设备系统ID的PDU时产生。该节点包含接口索引和LSP中的系统ID，可用于帮助网络管理者识别错误源。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisNotificationCircIfIndex",
+    "isisPduLspId"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.8": {
+   "name": "isisSequenceNumberSkip",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当收到相同System ID和不同内容的LSP，需要增加LSP的序列号并重新发送时产生。需要增加大于1的序列号时产生该告警。如果两个IS系统配置了同样的System ID，触发该告警。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisNotificationCircIfIndex",
+    "isisPduLspId"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.9": {
+   "name": "isisAuthenticationTypeFailure",
+   "mib": "ISIS-RFC-MIB",
+   "level": "critical",
+   "facility": "security",
+   "meaning": "当接收到认证类型字段与本地配置不匹配的PDU时产生。该节点包含报文头，可用于帮助网络管理者识别错误源。 可以通过设置抑制高频告警信息显示时间来防止IS-IS告警信息频繁显示。在抑制时间内，指定类型的告警信息只显示一次，其他类型的告警信息不显示。这样可以大幅减少IS-IS高频告警信息。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisNotificationCircIfIndex",
+    "isisPduFragment"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.10": {
+   "name": "isisAuthenticationFailure",
+   "mib": "ISIS-RFC-MIB",
+   "level": "critical",
+   "facility": "security",
+   "meaning": "当接收到认证密码字段与本地配置不匹配的PDU时产生。该节点包含报文头，可用于帮助网络管理者识别错误源。 可以通过设置抑制高频告警信息显示时间来防止IS-IS告警信息频繁显示。在抑制时间内，指定类型的告警信息只显示一次，其他类型的告警信息不显示。这样可以大幅减少IS-IS高频告警信息。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisNotificationCircIfIndex",
+    "isisPduFragment"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.11": {
+   "name": "isisVersionSkew",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当从运行了不同协议版本号的IS接收到一个Hello PDU时产生。该节点包含报文头，可用于帮助网络管理者识别错误源。 该节点为边缘触发。不应从同一个源发送两次关于一个PDU的告警。可能由代理基于接口或一些MAC层信息来决定是否产生该告警。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisNotificationCircIfIndex",
+    "isisPduProtocolVersion",
+    "isisPduFragment"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.12": {
+   "name": "isisAreaMismatch",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当接收到一个区域地址不重叠的Hello PDU时产生。该节点包含报文头，可用于帮助网络管理者识别错误源。 该告警为边缘触发。不应从同一个源发送两次关于一个PDU的告警。可能由代理基于接口或一些MAC层信息来决定是否产生该告警。",
+   "vars": [
+    "isisNotificationCircIfIndex",
+    "isisPduFragment"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.13": {
+   "name": "isisRejectedAdjacency",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当接收到一个Hello PDU，但是由于某种原因不能建立连接时产生。该节点包含报文头，可用于帮助网络管理者识别错误源。 该告警为边缘触发。不应从同一个源发送两次关于一个PDU的告警。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisNotificationCircIfIndex",
+    "isisPduFragment"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.14": {
+   "name": "isisLSPTooLargeToPropagate",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "ISIS尝试转发超过接口MTU长度的LSP。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisNotificationCircIfIndex",
+    "isisPduLspSize",
+    "isisPduLspId"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.15": {
+   "name": "isisOrigLSPBuffSizeMismatch",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当接收到一个Level-1或Level-2的LSP，isisPduBufferSize比本地数值大，或包含isisPduBufferSize选项且PDU选项中字段的值与本地不匹配。拒绝选项字段中的大小或超出配置的LSP大小。 可以通过设置抑制高频告警信息显示时间来防止IS-IS告警信息频繁显示。在抑制时间内，指定类型的告警信息只显示一次，其他类型的告警信息不显示。这样可以大幅减少IS-IS高频告警信息。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisNotificationCircIfIndex",
+    "isisPduLspId",
+    "isisPduOriginatingBufferSize",
+    "isisPduBufferSize"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.16": {
+   "name": "isisProtocolsSupportedMismatch",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当接收到一个非伪节点发送的，零分片中支持的协议不匹配的LSP时产生。因为系统不产生这个字段或没有共同要素。支持协议列表应包含在该节点中，如果TLV不支持或为空，则该列表可能为空。 该告警为边缘触发。不应从同一个源发送两次关于一个PDU的告警。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisNotificationCircIfIndex",
+    "isisPduProtocolsSupported",
+    "isisPduLspId",
+    "isisPduFragment"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.17": {
+   "name": "isisAdjacencyChange",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当一个连接的状态改变时产生，如进入或离开Up状态。isisPduLspId的前6个字节是邻接IS的System ID。isisAdjState是邻接的新状态。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisNotificationCircIfIndex",
+    "isisPduLspId",
+    "isisAdjState"
+   ]
+  },
+  "1.3.6.1.2.1.138.0.18": {
+   "name": "isisLSPErrorDetected",
+   "mib": "ISIS-RFC-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当一个连接的状态改变时产生，如进入或离开Up状态。isisPduLspId的前6个字节是邻接IS的System ID。isisAdjState是邻接的新状态。",
+   "vars": [
+    "isisNotificationSysLevelIndex",
+    "isisPduLspId",
+    "isisNotificationCircIfIndex",
+    "isisPduFragment",
+    "isisErrorOffset",
+    "isisErrorTLVType"
+   ]
   },
   "1.3.6.1.2.1.157.0.1": {
    "name": "pimNeighborLoss",
@@ -1866,6 +2088,178 @@
     "issuConditionCheck"
    ]
   },
+  "1.3.6.1.4.1.2011.5.25.19.2.14": {
+   "name": "hwSysCfgFileErrorNotification",
+   "mib": "HUAWEI-SYS-MAN-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "指定下次启动配置文件发生错误告警。",
+   "vars": [
+    "hwSysCFGFileName",
+    "hwSysCFGFileReason"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.19.2.15": {
+   "name": "hwSysImageErrorNotification",
+   "mib": "HUAWEI-SYS-MAN-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "映像文件升级失败告警。 说明： 第一个绑定变量hwSysImageName为系统当前映像文件名称，第二个绑定变量hwSysImageName为下次启动的映像文件名称。",
+   "vars": [
+    "hwSysImageName",
+    "hwSysImageReason"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.1": {
+   "name": "hwIsisSystemIdConflict",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "IS-IS在区域内检测到SystemId冲突。",
+   "vars": [
+    "hwisisSysInstance",
+    "hwisisSysLevelIndex",
+    "hwIsisOwnSysID",
+    "hwIsisProcDynamicName",
+    "hwIsisAdjSysID",
+    "hwIsisAdjSysName",
+    "hwIsisLocalIP",
+    "hwIsisAdjIP",
+    "hwIsisRemoteIP"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.2": {
+   "name": "hwIsisL1ImportRouteExceedLimit",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "IS-IS Level-1发布的引入路由已超出配置的最大限制。",
+   "vars": [
+    "hwIsisProcL1RedistMaxLimit",
+    "hwIsisProcL1TotalRedist"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.3": {
+   "name": "hwIsisL1ImportRouteRestoreToLimit",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "IS-IS Level-1由发布引入路由超限状态恢复，即引入路由可以全部正常发布。",
+   "vars": [
+    "hwIsisProcL1RedistMaxLimit",
+    "hwIsisProcL1TotalRedist"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.4": {
+   "name": "hwIsisL2ImportRouteExceedLimit",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "IS-IS Level-2发布的引入路由已超出配置的最大限制。",
+   "vars": [
+    "hwIsisProcL2RedistMaxLimit",
+    "hwIsisProcL2TotalRedist"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.5": {
+   "name": "hwIsisL2ImportRouteRestoreToLimit",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "IS-IS Level-2由发布引入路由超限状态恢复，即引入路由可以全部正常发布。",
+   "vars": [
+    "hwIsisProcL2RedistMaxLimit",
+    "hwIsisProcL2TotalRedist"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.6": {
+   "name": "hwIsisL1ImportRouteThresholdReach",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "IS-IS Level-1区域内引入的外部路由已经达到告警阈值上限。",
+   "vars": [
+    "hwIsisProcL1RedistMaxLimit",
+    "hwIsisProcL1UpperRedistThreshold",
+    "hwIsisProcL1LowerRedistThreshold",
+    "hwIsisProcL1TotalRedist"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.7": {
+   "name": "hwIsisL1ImportRouteThresholdReachClear",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "IS-IS Level-1区域内引入的外部路由已经减少到告警阈值下限以下。",
+   "vars": [
+    "hwIsisProcL1RedistMaxLimit",
+    "hwIsisProcL1UpperRedistThreshold",
+    "hwIsisProcL1LowerRedistThreshold",
+    "hwIsisProcL1TotalRedist"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.8": {
+   "name": "hwIsisL2ImportRouteThresholdReach",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "IS-IS Level-2区域内引入的外部路由已经达到告警阈值上限。",
+   "vars": [
+    "hwIsisProcL2RedistMaxLimit",
+    "hwIsisProcL2UpperRedistThreshold",
+    "hwIsisProcL2LowerRedistThreshold",
+    "hwIsisProcL2TotalRedist"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.9": {
+   "name": "hwIsisL2ImportRouteThresholdReachClear",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "IS-IS Level-2区域内引入的外部路由已经减少到告警阈值下限以下。",
+   "vars": [
+    "hwIsisProcL2RedistMaxLimit",
+    "hwIsisProcL2UpperRedistThreshold",
+    "hwIsisProcL2LowerRedistThreshold",
+    "hwIsisProcL2TotalRedist"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.12": {
+   "name": "hwIsisSystemIdAutoRecover",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "IS-IS区域内检测到System ID冲突后，会自动修改一侧System ID，修复冲突。",
+   "vars": [
+    "hwisisSysInstance",
+    "hwIsisConflictSystemID",
+    "hwIsisAutoSysId",
+    "hwIsisLocalIP",
+    "hwIsisRemoteIP"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.4.13": {
+   "name": "hwIsisAdjacencyChangeClear",
+   "mib": "HUAWEI-ISIS-CONF-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "清除ISIS邻居状态变化告警。",
+   "vars": [
+    "isisSysInstance",
+    "isisSysLevelIndex",
+    "isisCircIfIndex",
+    "isisPduLspId",
+    "isisAdjState",
+    "ifName",
+    "hwIsisAdjChangeReason"
+   ],
+   "cleared": true
+  },
   "1.3.6.1.4.1.2011.5.25.31.2.0.8": {
    "name": "hwEntityExtMonitorBoardAbnormalNotification",
    "mib": "HUAWEI-ENTITY-EXTENT-MIB",
@@ -2273,6 +2667,33 @@
     "hwBfdSessInterfaceLimitNumber"
    ]
   },
+  "1.3.6.1.4.1.2011.5.25.38.3.8": {
+   "name": "hwBfdSessFaultDown",
+   "mib": "HUAWEI-BFD-MIB",
+   "level": "critical",
+   "facility": "routing",
+   "meaning": "BFD会话的状态变为DOWN。",
+   "vars": [
+    "hwBfdSessCfgName",
+    "hwBfdSessLocalDiscr",
+    "hwBfdSessDiag",
+    "hwBfdSessBindIfName"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.38.3.9": {
+   "name": "hwBfdSessResume",
+   "mib": "HUAWEI-BFD-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "BFD会话状态不再是DOWN。",
+   "vars": [
+    "hwBfdSessCfgName",
+    "hwBfdSessLocalDiscr",
+    "hwBfdSessDiag",
+    "hwBfdSessBindIfName"
+   ],
+   "cleared": true
+  },
   "1.3.6.1.4.1.2011.5.25.40.4.2.1": {
    "name": "hwSrvcfgEapMaxUserAlarm",
    "mib": "HUAWEI-BRAS-SRVCFG-EAP-MIB",
@@ -2328,6 +2749,30 @@
     "hwStateChangeServerIp",
     "hwStateChangeServerVrf"
    ]
+  },
+  "1.3.6.1.4.1.2011.5.25.40.15.2.2.1.5": {
+   "name": "hwRadiusAuthServerForceUp",
+   "mib": "HUAWEI-BRAS-RADIUS-MIB",
+   "level": "info",
+   "facility": "security",
+   "meaning": "认证服务器Force-up。",
+   "vars": [
+    "hwStateChangeServerIp",
+    "hwStateChangeServerVrf"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.40.15.2.2.1.6": {
+   "name": "hwRadiusAcctServerForceUp",
+   "mib": "HUAWEI-BRAS-RADIUS-MIB",
+   "level": "info",
+   "facility": "security",
+   "meaning": "计费服务器状态Force-up。",
+   "vars": [
+    "hwStateChangeServerIp",
+    "hwStateChangeServerVrf"
+   ],
+   "cleared": true
   },
   "1.3.6.1.4.1.2011.5.25.40.15.2.2.1.18": {
    "name": "hwRadiusAuthServerForceUp",
@@ -2468,6 +2913,27 @@
    ],
    "cleared": true
   },
+  "1.3.6.1.4.1.2011.5.25.41.3.11": {
+   "name": "hwLoopbackBlock",
+   "mib": "HUAWEI-IF-EXT-MIB",
+   "level": "warning",
+   "facility": "interface",
+   "meaning": "端口自环检测，检测到端口自环并阻断端口时，上报告警。",
+   "vars": [
+    "hwIfName"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.41.3.12": {
+   "name": "hwLoopbackResume",
+   "mib": "HUAWEI-IF-EXT-MIB",
+   "level": "info",
+   "facility": "interface",
+   "meaning": "端口自环检测，检测到端口不再自环并解除端口阻断时，上报告警。",
+   "vars": [
+    "hwIfName"
+   ],
+   "cleared": true
+  },
   "1.3.6.1.4.1.2011.5.25.41.3.13": {
    "name": "hwLacpNegotiateResume",
    "mib": "HUAWEI-IF-EXT-MIB",
@@ -2501,6 +2967,19 @@
    "vars": [
     "hwTrunkIfID",
     "ifName"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.41.3.17": {
+   "name": "hwIfStatInputUpThresholdResumed",
+   "mib": "HUAWEI-IF-EXT-MIB",
+   "level": "info",
+   "facility": "interface",
+   "meaning": "接口入方向流量恢复到上限以下",
+   "vars": [
+    "hwIfPerfStatsName",
+    "hwIfPerfStatsInterval",
+    "hwIfPerfStatsAverageRate"
    ],
    "cleared": true
   },
@@ -2542,6 +3021,29 @@
    "meaning": "静态TRUNK第一个成员口链路状态UP。",
    "vars": [
     "ifName"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.41.3.31": {
+   "name": "hwIfControlFlapSuppress",
+   "mib": "HUAWEI-IF-EXT-MIB",
+   "level": "warning",
+   "facility": "interface",
+   "meaning": "接口状态从非抑制转换到抑制的告警。",
+   "vars": [
+    "ifName",
+    "hwIFExtSuppressStatus"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.41.3.32": {
+   "name": "hwIfControlFlapResume",
+   "mib": "HUAWEI-IF-EXT-MIB",
+   "level": "info",
+   "facility": "interface",
+   "meaning": "接口状态从抑制转换到非抑制的告警。",
+   "vars": [
+    "ifName",
+    "hwIFExtSuppressStatus"
    ],
    "cleared": true
   },
@@ -2712,6 +3214,36 @@
     "ifName"
    ]
   },
+  "1.3.6.1.4.1.2011.5.25.42.2.1.7.1": {
+   "name": "hwMacUsageRaisingThreshold",
+   "mib": "HUAWEI-L2MAM-MIB",
+   "level": "warning",
+   "facility": "switching",
+   "meaning": "超过配置的MAC地址表项阈值产生告警。",
+   "vars": [
+    "hwBaseTrapSeverity",
+    "hwBaseTrapProbableCause",
+    "hwBaseTrapEventType",
+    "entPhysicalName",
+    "hwMacEntityUsage",
+    "hwMacEntityUsageThreshold"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.42.2.1.7.2": {
+   "name": "hwMacUsageFallingThreshold",
+   "mib": "HUAWEI-L2MAM-MIB",
+   "level": "warning",
+   "facility": "switching",
+   "meaning": "低于MAC地址表项阈值恢复告警。这个是hwMacUsageRaisingThreshold告警的配对告警。",
+   "vars": [
+    "hwBaseTrapSeverity",
+    "hwBaseTrapProbableCause",
+    "hwBaseTrapEventType",
+    "entPhysicalName",
+    "hwMacEntityUsage",
+    "hwMacEntityUsageThreshold"
+   ]
+  },
   "1.3.6.1.4.1.2011.5.25.42.2.1.7.6": {
    "name": "hwPortSecRcvInsecurePktAlarm",
    "mib": "HUAWEI-L2MAM-MIB",
@@ -2756,6 +3288,22 @@
     "hwL2IfPortName",
     "hwMacLimitVlanId",
     "hwMacLimitVsiName"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.42.2.1.7.12": {
+   "name": "hwMacFlappingAlarm",
+   "mib": "HUAWEI-L2MAM-MIB",
+   "level": "warning",
+   "facility": "switching",
+   "meaning": "当设备MAC发生漂移时，上报告警。",
+   "vars": [
+    "hwBaseTrapSeverity",
+    "hwBaseTrapProbableCause",
+    "hwBaseTrapEventType",
+    "hwMacflappingMac",
+    "hwMacFlappingVlan",
+    "hwL2IfPortName",
+    "entPhysicalName"
    ]
   },
   "1.3.6.1.4.1.2011.5.25.42.2.1.7.13": {
@@ -3171,12 +3719,43 @@
    ],
    "cleared": true
   },
+  "1.3.6.1.4.1.2011.5.25.44.99.8": {
+   "name": "hwL2mcCacGlobalCountExceed",
+   "mib": "HUAWEI-MULTICAST-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "二层组播全局CAC组播组数量超过阈值告警。",
+   "vars": [
+    "hwL2mcCacCount",
+    "hwL2mcCacGroupAddress"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.44.99.9": {
+   "name": "hwL2mcCacGlobalBandwidthExceed",
+   "mib": "HUAWEI-MULTICAST-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "二层组播全局CAC组播带宽超过阈值告警。",
+   "vars": [
+    "hwL2mcCacBandwidth",
+    "hwL2mcCacGroupAddress"
+   ]
+  },
   "1.3.6.1.4.1.2011.5.25.110.2.0.2": {
    "name": "hwNetStreamIndexUsedUp",
    "mib": "HUAWEI-NETSTREAM-MIB",
    "level": "info",
    "facility": "system",
    "meaning": "该节点用来表示在分配索引时，在65525个索引被分配完了，无法再分配索引时，发送TRAP通知网管。",
+   "vars": [],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.110.2.0.3": {
+   "name": "hwNetStreamSessionFull",
+   "mib": "HUAWEI-NETSTREAM-MIB",
+   "level": "info",
+   "facility": "system",
+   "meaning": "流表超过规格的80%后将溢出，产生告警。",
    "vars": [],
    "cleared": true
   },
@@ -4966,6 +5545,29 @@
     "hwEthernetARPIPConflictType"
    ]
   },
+  "1.3.6.1.4.1.2011.5.25.123.2.9": {
+   "name": "hwEthernetARPLearnStopAlarm",
+   "mib": "HUAWEI-ETHARP-MIB",
+   "level": "warning",
+   "facility": "security",
+   "meaning": "设备单板的内存占用率达到设定的阈值时，将停止ARP学习，触发此告警。",
+   "vars": [
+    "hwEthernetARPLearnStopSlot",
+    "hwEthernetARPLearnStopThreshold"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.123.2.10": {
+   "name": "hwEthernetARPLearnResumeAlarm",
+   "mib": "HUAWEI-ETHARP-MIB",
+   "level": "info",
+   "facility": "security",
+   "meaning": "设备单板的内存占用率恢复到设定的阈值以下时，将重新启动ARP学习，触发此告警。",
+   "vars": [
+    "hwEthernetARPLearnStopSlot",
+    "hwEthernetARPLearnStopThreshold"
+   ],
+   "cleared": true
+  },
   "1.3.6.1.4.1.2011.5.25.123.2.34": {
    "name": "hwEthernetARPDynamicEntryExceedAlarm",
    "mib": "HUAWEI-ETHARP-MIB",
@@ -5018,6 +5620,27 @@
     "vrrpOperState",
     "hwVrrpExtStateChangeReasonString"
    ]
+  },
+  "1.3.6.1.4.1.2011.5.25.127.2.30.5": {
+   "name": "hwVrrpExtTrapVirtualIPConflict",
+   "mib": "HUAWEI-VRRP-EXT-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "VRRP检测到主备虚拟IP地址冲突。",
+   "vars": [
+    "vrrpv3OperationsPrimaryIpAddr"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.127.2.30.6": {
+   "name": "hwVrrpExtTrapVirtualIPConflictResume",
+   "mib": "HUAWEI-VRRP-EXT-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "VRRP检测到主备虚拟IP地址冲突告警恢复。",
+   "vars": [
+    "vrrpv3OperationsPrimaryIpAddr"
+   ],
+   "cleared": true
   },
   "1.3.6.1.4.1.2011.5.25.129.2.1.9": {
    "name": "hwEntityInvalid",
@@ -5411,6 +6034,35 @@
    "vars": [
     "hwLldpPortConfigIfIndex"
    ]
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.6.2": {
+   "name": "hwTestMessageFailed",
+   "mib": "HUAWEI-ETHOAM-MIB",
+   "level": "critical",
+   "facility": "interface",
+   "meaning": "测试报文测试结束时上报trap给网管，通知测试结束的方式 1：没有执行过 2：正在执行中 3：上次测试正常终止 4：上次测试异常终止 5：上次测试被中断（通过Ctrl+C或MIB）",
+   "vars": [
+    "hwTestMessageSendFinished"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.6.3": {
+   "name": "hwTestMessageCompleted",
+   "mib": "HUAWEI-ETHOAM-MIB",
+   "level": "info",
+   "facility": "interface",
+   "meaning": "测试报文测试结束时上报trap给网管，把result参数打包上报。",
+   "vars": [
+    "hwTestMessageSendFinished",
+    "hwTestMessageResultSendPackets",
+    "hwTestMessageResultReceivedPackets",
+    "hwTestMessageResultPacketsLost",
+    "hwTestMessageResultSendBytes",
+    "hwTestMessageResultReceivedBytes",
+    "hwTestMessageResultBytesLost",
+    "hwTestMessageBeginTimeStamp",
+    "hwTestMessageEndTimeStamp"
+   ],
+   "cleared": true
   },
   "1.3.6.1.4.1.2011.5.25.136.1.6.4": {
    "name": "hwDot3ahEfmThresholdEvent",
@@ -5891,6 +6543,30 @@
    ],
    "cleared": true
   },
+  "1.3.6.1.4.1.2011.5.25.142.2.11": {
+   "name": "hwGtlLicenseNotCommeral",
+   "mib": "HUAWEI-GTL-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "该节点用来表示当前license是非商用license。",
+   "vars": []
+  },
+  "1.3.6.1.4.1.2011.5.25.142.2.12": {
+   "name": "hwGtlEmergencyStart",
+   "mib": "HUAWEI-GTL-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "该节点用来表示容灾开始。",
+   "vars": []
+  },
+  "1.3.6.1.4.1.2011.5.25.142.2.13": {
+   "name": "hwGtlEmergencyStop",
+   "mib": "HUAWEI-GTL-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "该节点用来表示容灾结束。",
+   "vars": []
+  },
   "1.3.6.1.4.1.2011.5.25.142.2.20": {
    "name": "hwGtlEsnMismatch",
    "mib": "HUAWEI-GTL-MIB",
@@ -5957,6 +6633,98 @@
     "hwTnlDestination",
     "hwTnlPolicy"
    ]
+  },
+  "1.3.6.1.4.1.2011.5.25.145.10.1": {
+   "name": "hwIpv4PrefixExceed",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "整机IPv4路由前缀数量超过了阈值。",
+   "vars": [
+    "hwCurIpv4PrefixNum",
+    "hwIpv4PrefixLimitValue"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.145.10.2": {
+   "name": "hwIpv4PrefixExceedClear",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "整机IPv4路由前缀数量降到阈值以下。",
+   "vars": [
+    "hwCurIpv4PrefixNum",
+    "hwIpv4PrefixLimitValue"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.145.10.3": {
+   "name": "hwIpv4PrefixThresholdExceed",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "整机IPv4路由前缀数量超过了告警阈值。",
+   "vars": [
+    "hwCurIpv4PrefixNum",
+    "hwIpv4PrefixLimitValue"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.145.10.4": {
+   "name": "hwIpv4PrefixThresholdExceedClear",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "整机IPv4路由前缀数量降到了告警阈值以下。",
+   "vars": [
+    "hwCurIpv4PrefixNum",
+    "hwIpv4PrefixLimitValue"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.145.11.1": {
+   "name": "hwIpv6PrefixExceed",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "整机IPv6路由前缀数量超过了阈值。",
+   "vars": [
+    "hwCurIpv6PrefixNum",
+    "hwIpv6PrefixLimitValue"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.145.11.2": {
+   "name": "hwIpv6PrefixExceedClear",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "整机IPv6路由前缀数量降到阈值以下。",
+   "vars": [
+    "hwCurIpv6PrefixNum",
+    "hwIpv6PrefixLimitValue"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.145.11.3": {
+   "name": "hwIpv6PrefixThresholdExceed",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "整机IPv6路由前缀数量超过了告警阈值。",
+   "vars": [
+    "hwCurIpv6PrefixNum",
+    "hwIpv6PrefixLimitValue"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.145.11.4": {
+   "name": "hwIpv6PrefixThresholdExceedClear",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "整机IPv6路由前缀数量降到告警阈值以下。",
+   "vars": [
+    "hwCurIpv6PrefixNum",
+    "hwIpv6PrefixLimitValue"
+   ],
+   "cleared": true
   },
   "1.3.6.1.4.1.2011.5.25.145.19.1.1": {
    "name": "hwPublicIpv4PrefixExceed",
@@ -6086,6 +6854,31 @@
     "PrefixCount",
     "Threshold"
    ]
+  },
+  "1.3.6.1.4.1.2011.5.25.145.25.1": {
+   "name": "hwNhmRestrain",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "循环迭代被抑制。",
+   "vars": [
+    "hwNhmRestrainType",
+    "hwNhmRestrainKey",
+    "hwNhmRestrainVpnName",
+    "hwNhmRestrainNextHop"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.145.25.2": {
+   "name": "hwNhmRestrainClear",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "循环迭代抑制被解除。",
+   "vars": [
+    "hwNhmRestrainType",
+    "hwNhmRestrainKey"
+   ],
+   "cleared": true
   },
   "1.3.6.1.4.1.2011.5.25.147.0.1": {
    "name": "hwOspfv3VirtIfStateChange",
@@ -6375,6 +7168,66 @@
     "hwRsvpTeIfName"
    ],
    "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.149.1.2.1": {
+   "name": "hwIpMcastDownstreamChannelLimit",
+   "mib": "HUAWEI-IPMCAST-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当下游接口因出接口基于节目组的CAC限制时添加下游失败时上报Trap。",
+   "vars": [
+    "hwIpMcastChannelSource",
+    "hwIpMcastChannelGroup",
+    "hwIpMcastChannelInterfaceIfIndex",
+    "hwIpMcastChannelName",
+    "hwIpMcastChannelDownstreamEntries",
+    "hwIpMcastChannelDownstreamBandWidth",
+    "hwIpMcastChannelInterfaceName",
+    "hwIpMcastInstanceName"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.149.1.2.2": {
+   "name": "hwIpMcastDownstreamTotalLimit",
+   "mib": "HUAWEI-IPMCAST-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当下游接口因出接口总体的CAC限制时添加下游失败时上报Trap。",
+   "vars": [
+    "hwIpMcastChannelSource",
+    "hwIpMcastChannelGroup",
+    "hwIpMcastChannelInterfaceIfIndex",
+    "hwIpMcastChannelDownstreamEntries",
+    "hwIpMcastChennelDownstreamBandWidth",
+    "hwIpMcastChannelInterfaceName",
+    "hwIpMcastInstanceName"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.149.1.2.3": {
+   "name": "hwIpMcastGlobalChannelLimit",
+   "mib": "HUAWEI-IPMCAST-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当表项因全局基于节目组的CAC表项限制时，创建失败上报Trap。",
+   "vars": [
+    "hwIpMcastChannelSource",
+    "hwIpMcastChannelGroup",
+    "hwIpMcastChannelName",
+    "hwIpMcastChannelGlobalEntries",
+    "hwIpMcastInstanceName"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.149.1.2.4": {
+   "name": "hwIpMcastGlobalTotalLimit",
+   "mib": "HUAWEI-IPMCAST-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "当表项因全局CAC总体表项限制时，创建失败上报Trap。",
+   "vars": [
+    "hwIpMcastChannelGroup",
+    "hwIpMcastChannelSource",
+    "hwIpMcastChannelGlobalEntries",
+    "hwIpMcastInstanceName"
+   ]
   },
   "1.3.6.1.4.1.2011.5.25.149.1.2.13": {
    "name": "hwIpMcastSGThresholdExceed",
@@ -7239,6 +8092,33 @@
    "facility": "system",
    "meaning": "修改设备支持的链路聚合组数目和每个链路聚合组中成员接口的最大数目后并没有保存或者重启的告警。",
    "vars": []
+  },
+  "1.3.6.1.4.1.2011.5.25.160.3.1": {
+   "name": "hwMflpIfBlock",
+   "mib": "L2IFPPI",
+   "level": "warning",
+   "facility": "interface",
+   "meaning": "MAC表项发生漂移时，阻塞端口后发生的告警",
+   "vars": [
+    "INTEGER",
+    "OCTET1",
+    "GAUGE",
+    "OCTET3",
+    "OCTET2"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.160.3.2": {
+   "name": "hwMflpIfResume",
+   "mib": "L2IFPPI",
+   "level": "info",
+   "facility": "interface",
+   "meaning": "mac漂移阻塞的端口恢复时上报的告警",
+   "vars": [
+    "INTEGER",
+    "OCTET1",
+    "OCTET2"
+   ],
+   "cleared": true
   },
   "1.3.6.1.4.1.2011.5.25.160.3.7": {
    "name": "hwMflpVlanAlarm",
@@ -9311,6 +10191,16 @@
    ],
    "cleared": true
   },
+  "1.3.6.1.4.1.2011.5.25.205.2.1": {
+   "name": "hwClockChanged",
+   "mib": "CMD",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "系统UTC时钟改变的通知。",
+   "vars": [
+    "CurrentTime"
+   ]
+  },
   "1.3.6.1.4.1.2011.5.25.207.2.1": {
    "name": "hwVtyNumExceed",
    "mib": "LINE",
@@ -9372,6 +10262,14 @@
    "vars": [
     "hwICLogFileName"
    ]
+  },
+  "1.3.6.1.4.1.2011.5.25.212.2.3": {
+   "name": "hwICInsufficientSpace",
+   "mib": "HUAWEI-INFOCENTER-MIB",
+   "level": "critical",
+   "facility": "system",
+   "meaning": "当设备存储空间不足时，新增的日志无法保存到日志文件中，上报告警。",
+   "vars": []
   },
   "1.3.6.1.4.1.2011.5.25.212.2.4": {
    "name": "hwICLogBufferLose",
@@ -10155,6 +11053,22 @@
     "hwEntityCommunicateType"
    ]
   },
+  "1.3.6.1.4.1.2011.5.25.219.2.9.2": {
+   "name": "hwCommunicateResume",
+   "mib": "ENTITYTRAP",
+   "level": "info",
+   "facility": "system",
+   "meaning": "锂电池与设备之间的通信故障恢复。",
+   "vars": [
+    "Index",
+    "EntityPhysicalIndex",
+    "PhysicalName",
+    "EntityTrapEntType",
+    "EntityTrapFaultID",
+    "EntityCommunicateType"
+   ],
+   "cleared": true
+  },
   "1.3.6.1.4.1.2011.5.25.219.2.9.7": {
    "name": "hwCommunicateConnect",
    "mib": "HUAWEI-ENTITY-TRAP-MIB",
@@ -10305,6 +11219,18 @@
     "hwEntityPhysicalIndex"
    ],
    "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.11.3": {
+   "name": "hwSystemRollback",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "warning",
+   "facility": "hardware",
+   "meaning": "系统发生回滚，原因是当前系统软件启动不了，系统自动选用备份软件启动。",
+   "vars": [
+    "hwEntityTrapReasonDescr",
+    "hwSoftwareVersion",
+    "hwStartupSoftwareFileName"
+   ]
   },
   "1.3.6.1.4.1.2011.5.25.219.2.11.5": {
    "name": "hwPatchDelNeedReStartTrap",
@@ -10526,6 +11452,22 @@
     "hwEntityThresholdWarning"
    ]
   },
+  "1.3.6.1.4.1.2011.5.25.219.2.14.6": {
+   "name": "hwFWDCPUUtilizationResume",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "info",
+   "facility": "system",
+   "meaning": "转发CPU占用率高恢复。",
+   "vars": [
+    "hwEntityPhysicalIndex",
+    "entPhysicalName",
+    "hwEntityThresholdType",
+    "hwEntityThresholdWarning",
+    "hwEntityThresholdCurrent",
+    "hwEntityTrapFaultID"
+   ],
+   "cleared": true
+  },
   "1.3.6.1.4.1.2011.5.25.219.2.15.1": {
    "name": "hwMemUtilizationRising",
    "mib": "HUAWEI-ENTITY-TRAP-MIB",
@@ -10569,6 +11511,56 @@
     "hwEntityThresholdCurrent",
     "hwEntityThresholdWarning"
    ]
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.16.1": {
+   "name": "hwStorageDevRemove",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "存储卡拔出",
+   "vars": [
+    "entPhysicalName",
+    "hwStorageDevName",
+    "hwEntityTrapFaultID"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.16.2": {
+   "name": "hwStorageDevInsert",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "info",
+   "facility": "system",
+   "meaning": "存储卡插入",
+   "vars": [
+    "entPhysicalName",
+    "hwStorageDevName",
+    "hwEntityTrapFaultID"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.18.1": {
+   "name": "hwFileError",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "warning",
+   "facility": "hardware",
+   "meaning": "文件损坏",
+   "vars": [
+    "entPhysicalName",
+    "hwStorageDevName",
+    "hwEntityTrapFaultID"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.18.2": {
+   "name": "hwFileErrorResume",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "info",
+   "facility": "hardware",
+   "meaning": "修复或重建了损坏的文件系统",
+   "vars": [
+    "entPhysicalName",
+    "hwStorageDevName",
+    "hwEntityTrapFaultID"
+   ],
+   "cleared": true
   },
   "1.3.6.1.4.1.2011.5.25.219.2.22.1": {
    "name": "hwBatteryFull",
@@ -10720,6 +11712,37 @@
    ],
    "cleared": true
   },
+  "1.3.6.1.4.1.2011.5.25.219.2.24.1": {
+   "name": "hwDiskUtilizationRising",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "warning",
+   "facility": "hardware",
+   "meaning": "磁盘利用率超过了上限告警阈值。",
+   "vars": [
+    "hwEntityPhysicalIndex",
+    "entPhysicalName",
+    "hwEntityThresholdType",
+    "hwEntityThresholdWarning",
+    "hwEntityThresholdCurrent",
+    "hwEntityTrapFaultID"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.24.2": {
+   "name": "hwDiskUtilizationResume",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "info",
+   "facility": "hardware",
+   "meaning": "磁盘利用率告警恢复。",
+   "vars": [
+    "hwEntityPhysicalIndex",
+    "entPhysicalName",
+    "hwEntityThresholdType",
+    "hwEntityThresholdWarning",
+    "hwEntityThresholdCurrent",
+    "hwEntityTrapFaultID"
+   ],
+   "cleared": true
+  },
   "1.3.6.1.4.1.2011.5.25.219.2.39.2": {
    "name": "hwEntityFileSystemAbnormal",
    "mib": "HUAWEI-ENTITY-TRAP-MIB",
@@ -10732,6 +11755,112 @@
     "hwEntityTrapFaultID",
     "hwEntityTrapReasonDescr"
    ]
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.42.11": {
+   "name": "hwFrerLinkPacketLossTrap",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "warning",
+   "facility": "interface",
+   "meaning": "用户所在的CPE设备建立的双发选收链路存在丢包。",
+   "vars": [
+    "CpeRemoteStationMAC"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.42.12": {
+   "name": "hwFrerLinkPacketLossTrapRestore",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "info",
+   "facility": "interface",
+   "meaning": "用户所在的CPE设备建立的双发选收链路丢包恢复。",
+   "vars": [
+    "CpeRemoteStationMAC"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.43.1": {
+   "name": "hwSipfpmFlowOverloadTrap",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "critical",
+   "facility": "hardware",
+   "meaning": "S-IPFPM流表满规格告警。",
+   "vars": [
+    "hwEntityPhysicalIndex",
+    "entPhysicalName",
+    "hwCapCurSipfpmFlowRate",
+    "hwCapUpperSipfpmFlowThreshold",
+    "hwCapLowerSipfpmFlowThreshold"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.43.2": {
+   "name": "hwSipfpmFlowOverloadRestoreTrap",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "info",
+   "facility": "hardware",
+   "meaning": "S-IPFPM流表满规格告警恢复。",
+   "vars": [
+    "hwEntityPhysicalIndex",
+    "entPhysicalName",
+    "hwCapCurSipfpmFlowRate",
+    "hwCapUpperSipfpmFlowThreshold",
+    "hwCapLowerSipfpmFlowThreshold"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.43.3": {
+   "name": "hwSACSessionOverloadTrap",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "critical",
+   "facility": "hardware",
+   "meaning": "SAC会话使用率超出阈值告警。",
+   "vars": [
+    "hwEntityPhysicalIndex",
+    "entPhysicalName",
+    "hwCapCurSACSessionRate",
+    "hwCapUpperSACSessionThreshold",
+    "hwCapLowerSACSessionThreshold"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.219.2.43.4": {
+   "name": "hwSACSessionOverloadRestoreTrap",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB",
+   "level": "info",
+   "facility": "hardware",
+   "meaning": "SAC会话使用率超出阈值告警恢复。",
+   "vars": [
+    "hwEntityPhysicalIndex",
+    "entPhysicalName",
+    "hwCapCurSipfpmFlowRate",
+    "hwCapUpperSipfpmFlowThreshold",
+    "hwCapLowerSipfpmFlowThreshold"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.5.25.226.1.1": {
+   "name": "hwNatPacketDiscard",
+   "mib": "HUAWEI-NAT-EXT-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "检测接口下做nat outbound（no-pat方式）的业务是否出现NAT地址池资源不足，导致丢包。",
+   "vars": [
+    "hwNatExtIfName"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.226.1.2": {
+   "name": "hwServermapNumReachLimit",
+   "mib": "HUAWEI-NAT-EXT-MIB",
+   "level": "warning",
+   "facility": "routing",
+   "meaning": "NAT映射表数量满规格。",
+   "vars": []
+  },
+  "1.3.6.1.4.1.2011.5.25.226.1.3": {
+   "name": "hwServermapNumReachLimitResume",
+   "mib": "HUAWEI-NAT-EXT-MIB",
+   "level": "info",
+   "facility": "routing",
+   "meaning": "NAT映射表数量降至满规格的85%以下。",
+   "vars": [],
+   "cleared": true
   },
   "1.3.6.1.4.1.2011.5.25.227.2.1.1": {
    "name": "hwWholeFwdResLack",
@@ -11393,6 +12522,34 @@
     "hwLspHandle"
    ]
   },
+  "1.3.6.1.4.1.2011.5.25.307.2.3": {
+   "name": "hwVpVmAuthenticateFail",
+   "mib": "HUAWEI-VP-MIB",
+   "level": "critical",
+   "facility": "security",
+   "meaning": "虚拟机认证失败，触发告警。",
+   "vars": [
+    "hwVpVmVlan",
+    "hwVpVmMac",
+    "hwVpVmProfileId",
+    "ifIndex",
+    "ifName"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.307.2.4": {
+   "name": "hwVpVmDeliverAuthorInformationFail",
+   "mib": "HUAWEI-VP-MIB",
+   "level": "critical",
+   "facility": "security",
+   "meaning": "虚拟机下发授权信息失败，触发告警。",
+   "vars": [
+    "hwVpVmVlan",
+    "hwVpVmMac",
+    "hwVpVmProfileId",
+    "ifIndex",
+    "ifName"
+   ]
+  },
   "1.3.6.1.4.1.2011.5.25.309.1.3.1": {
    "name": "hwEsapHsbStatusNotification",
    "mib": "HUAWEI-ESAP-HOT-STANDBY-MIB",
@@ -11403,6 +12560,18 @@
     "hwHsbGroupId",
     "hwEsapHsbBasicEventTime",
     "hwEsapHsbBasicEventDescription"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.309.1.3.2": {
+   "name": "hwEsapHsbVersionTrap",
+   "mib": "HUAWEI-ESAP-HOT-STANDBY-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "HSB主备设备软件大包版本号不一致。",
+   "vars": [
+    "hwHsbServiceId",
+    "hwHsbLocalSoftVersion",
+    "hwHsbPeerSoftVersion"
    ]
   },
   "1.3.6.1.4.1.2011.5.25.311.6.2.1": {
@@ -11828,6 +12997,32 @@
    "meaning": "VBST模式下，Eth-Trunk的配置与二层远程镜像观察端口的配置存在冲突。",
    "vars": [
     "hwVbstConflictDescription"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.325.3.2.1.1": {
+   "name": "hwEsapMdnsGatewayRecNumExceedThreshold",
+   "mib": "HUAWEI-ESAP-MDNS-GATEWAY-MIB",
+   "level": "warning",
+   "facility": "hardware",
+   "meaning": "mDNS记录数目超过阈值。",
+   "vars": [
+    "hwEsapMdnsGatewayRecType",
+    "hwEsapMdnsGatewayRecNumThreshold",
+    "hwEsapMdnsGatewayRecNumCurrent",
+    "hwEsapMdnsGatewayRecNumSpec"
+   ]
+  },
+  "1.3.6.1.4.1.2011.5.25.325.3.2.1.2": {
+   "name": "hwEsapMdnsGatewayRecNumBelowThreshold",
+   "mib": "HUAWEI-ESAP-MDNS-GATEWAY-MIB",
+   "level": "warning",
+   "facility": "hardware",
+   "meaning": "mDNS记录数目恢复到阈值以下。",
+   "vars": [
+    "hwEsapMdnsGatewayRecType",
+    "hwEsapMdnsGatewayRecNumThreshold",
+    "hwEsapMdnsGatewayRecNumCurrent",
+    "hwEsapMdnsGatewayRecNumSpec"
    ]
   },
   "1.3.6.1.4.1.2011.5.25.327.31.1.2.1": {
@@ -13451,6 +14646,23 @@
     "hwCfgOperateEndTime"
    ]
   },
+  "1.3.6.1.4.1.2011.6.10.2.3": {
+   "name": "hwCfgInconsistent",
+   "mib": "HUAWEI-CONFIG-MAN-MIB",
+   "level": "warning",
+   "facility": "configuration",
+   "meaning": "系统自动检测到AMB和SMB的配置不一致。",
+   "vars": []
+  },
+  "1.3.6.1.4.1.2011.6.10.2.4": {
+   "name": "hwCfgInconsistentResume",
+   "mib": "HUAWEI-CONFIG-MAN-MIB",
+   "level": "info",
+   "facility": "configuration",
+   "meaning": "系统自动检测到AMB和SMB的配置由不一致恢复成一致。",
+   "vars": [],
+   "cleared": true
+  },
   "1.3.6.1.4.1.2011.6.10.2.5": {
    "name": "hwCfgB2STransferFail",
    "mib": "HUAWEI-CONFIG-MAN-MIB",
@@ -13482,6 +14694,16 @@
     "hwCfgRestoreErrCode"
    ],
    "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.11.2.9": {
+   "name": "hwICLogHostDomainError",
+   "mib": "HUAWEI-INFOCENTER-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "日志服务器域名解析错误。",
+   "vars": [
+    "DomainName"
+   ]
   },
   "1.3.6.1.4.1.2011.6.80.2.1": {
    "name": "hwNtpStateChangeTrap",
@@ -13683,6 +14905,14 @@
    "level": "warning",
    "facility": "security",
    "meaning": "IPSec隧道的个数已达到规格。",
+   "vars": []
+  },
+  "1.3.6.1.4.1.2011.6.122.26.6.17": {
+   "name": "hwIPSecLowSecurityLevel",
+   "mib": "HUAWEI-SECURITY-IPSEC-MIB",
+   "level": "warning",
+   "facility": "security",
+   "meaning": "用户配置RSA签名的填充方式为不安全的PKCS1。",
    "vars": []
   },
   "1.3.6.1.4.1.2011.6.122.26.6.18": {
@@ -14128,6 +15358,127 @@
    ],
    "cleared": true
   },
+  "1.3.6.1.4.1.2011.6.139.9.5.1.1": {
+   "name": "hwCapwapSensitiveInfoPskHsbMismatchTrap",
+   "mib": "WLAN",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "主备AC的敏感信息PSK不一致。",
+   "vars": [
+    "OID"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.1.2": {
+   "name": "hwCapwapSensitiveInfoPskHsbMismatchRestoreTrap",
+   "mib": "WLAN",
+   "level": "info",
+   "facility": "system",
+   "meaning": "主备AC的敏感信息PSK恢复一致。",
+   "vars": [
+    "OID"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.1.3": {
+   "name": "hwCapwapInterControllerSensitiveInfoPskHsbMismatchTrap",
+   "mib": "WLAN",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "主备AC的AC间敏感信息PSK不一致。",
+   "vars": [
+    "OID"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.1.4": {
+   "name": "hwCapwapInterControllerSensitiveInfoPskHsbMismatchRestoreTrap",
+   "mib": "WLAN",
+   "level": "info",
+   "facility": "system",
+   "meaning": "主备AC的AC间敏感信息PSK恢复一致。",
+   "vars": [
+    "OID"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.1.5": {
+   "name": "hwCapwapExistEarlyVersionDtlsLinkTrap",
+   "mib": "WLAN",
+   "level": "warning",
+   "facility": "interface",
+   "meaning": "存在不安全版本的DTLS链路告警。",
+   "vars": [
+    "OID",
+    "PeerIP",
+    "PeerPort",
+    "LocalIP",
+    "LocalPort"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.1.6": {
+   "name": "hwCapwapExistEarlyVersionDtlsLinkTrapRestore",
+   "mib": "WLAN",
+   "level": "info",
+   "facility": "interface",
+   "meaning": "存在不安全版本的DTLS链路告警恢复。",
+   "vars": [
+    "OID",
+    "PeerIP",
+    "PeerPort",
+    "LocalIP",
+    "LocalPort"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.1.7": {
+   "name": "hwCapwapSecurityParaNotSetTrap",
+   "mib": "WLAN",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "CAPWAP安全参数未设置告警。",
+   "vars": [
+    "OID",
+    "Parameter"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.1.8": {
+   "name": "hwCapwapSecurityParaNotSetTrapRestore",
+   "mib": "WLAN",
+   "level": "info",
+   "facility": "system",
+   "meaning": "CAPWAP安全参数未设置告警恢复。",
+   "vars": [
+    "OID",
+    "Parameter"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.1.1": {
+   "name": "hwWlanBackLicAgeTrap",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "备份License老化告警。",
+   "vars": [
+    "hwWlanMainAcMac",
+    "hwWlanBackupLicense",
+    "hwWlanLicenseBackType",
+    "hwWlanLicenseBackupTime"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.1.2": {
+   "name": "hwWlanBackLicAgeRestoreTrap",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB",
+   "level": "info",
+   "facility": "system",
+   "meaning": "备份License停止老化。",
+   "vars": [
+    "hwWlanMainAcMac",
+    "hwWlanBackupLicense",
+    "hwWlanLicenseBackType",
+    "hwWlanLicenseBackupTime"
+   ],
+   "cleared": true
+  },
   "1.3.6.1.4.1.2011.6.139.12.3.1.3": {
    "name": "hwWlanShareLicAgeTrap",
    "mib": "WLAN",
@@ -14269,6 +15620,28 @@
    "vars": [
     "hwWlanWapiSecurityProfileName",
     "hwWlanWapiCertType"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.1.15": {
+   "name": "hwWlanNaviACLinkDisconnectTrap",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB",
+   "level": "warning",
+   "facility": "interface",
+   "meaning": "Navi AC和Local AC链路异常断开告警。",
+   "vars": [
+    "hwWlanPeerACID",
+    "hwWlanDisconnectReason"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.1.16": {
+   "name": "hwWlanNaviACLinkDisconnectTrapRestore",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB",
+   "level": "info",
+   "facility": "interface",
+   "meaning": "当Navi AC和Local AC之间的链路异常断开时告警恢复。",
+   "vars": [
+    "hwWlanPeerACID"
    ],
    "cleared": true
   },
@@ -15077,6 +16450,16 @@
     "APID"
    ],
    "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.57": {
+   "name": "hwApOnLineNumExceedCardSpecTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "warning",
+   "facility": "hardware",
+   "meaning": "单板上上线的AP数量已经超过了单板允许上线的AP规格。",
+   "vars": [
+    "hwWlanSlotNum"
+   ]
   },
   "1.3.6.1.4.1.2011.6.139.13.1.1.58": {
    "name": "hwApFanInvalidTrap",
@@ -15993,6 +17376,147 @@
    ],
    "cleared": true
   },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.125": {
+   "name": "hwApExistNeedReconnectTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "当前存在需要重建链的AP。",
+   "vars": []
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.126": {
+   "name": "hwApExistNeedReconnectResumeTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "info",
+   "facility": "system",
+   "meaning": "当前不存在需要重建链的AP。",
+   "vars": [],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.127": {
+   "name": "hwApOpticalVoltageTooHighTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "warning",
+   "facility": "hardware",
+   "meaning": "AP的光模块电压过高。",
+   "vars": [
+    "hwWlanApMac",
+    "hwWlanApName",
+    "hwWlanApIfIndex",
+    "hwWlanApOpticalVoltage",
+    "hwApEntityPhysicalName",
+    "hwWlanApId"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.128": {
+   "name": "hwApOpticalVoltageTooHighRestoreTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "info",
+   "facility": "hardware",
+   "meaning": "AP的光模块电压过高恢复。",
+   "vars": [
+    "hwWlanApMac",
+    "hwWlanApName",
+    "hwWlanApIfIndex",
+    "hwWlanApOpticalVoltage",
+    "hwApEntityPhysicalName",
+    "hwWlanApId"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.129": {
+   "name": "hwApOpticalVoltageTooLowTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "warning",
+   "facility": "hardware",
+   "meaning": "AP的光模块电压过低。",
+   "vars": [
+    "hwWlanApMac",
+    "hwWlanApName",
+    "hwWlanApIfIndex",
+    "hwWlanApOpticalVoltage",
+    "hwApEntityPhysicalName",
+    "hwWlanApId"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.130": {
+   "name": "hwApOpticalVoltageTooLowRestoreTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "info",
+   "facility": "hardware",
+   "meaning": "AP的光模块电压过低恢复。",
+   "vars": [
+    "hwWlanApMac",
+    "hwWlanApName",
+    "hwWlanApIfIndex",
+    "hwWlanApOpticalVoltage",
+    "hwApEntityPhysicalName",
+    "hwWlanApId"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.131": {
+   "name": "hwApOpticalCurrentTooHighTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "warning",
+   "facility": "hardware",
+   "meaning": "AP的光模块电流过高。",
+   "vars": [
+    "hwWlanApMac",
+    "hwWlanApName",
+    "hwWlanApIfIndex",
+    "hwWlanApOpticalCurrent",
+    "hwApEntityPhysicalName",
+    "hwWlanApId"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.132": {
+   "name": "hwApOpticalCurrentTooHighRestoreTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "info",
+   "facility": "hardware",
+   "meaning": "AP的光模块电流过高恢复。",
+   "vars": [
+    "hwWlanApMac",
+    "hwWlanApName",
+    "hwWlanApIfIndex",
+    "hwWlanApOpticalCurrent",
+    "hwApEntityPhysicalName",
+    "hwWlanApId"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.133": {
+   "name": "hwApOpticalCurrentTooLowTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "warning",
+   "facility": "hardware",
+   "meaning": "AP的光模块电流过低。",
+   "vars": [
+    "hwWlanApMac",
+    "hwWlanApName",
+    "hwWlanApIfIndex",
+    "hwWlanApOpticalCurrent",
+    "hwApEntityPhysicalName",
+    "hwWlanApId"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.134": {
+   "name": "hwApOpticalCurrentTooLowRestoreTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "info",
+   "facility": "hardware",
+   "meaning": "AP的光模块电流过低恢复。",
+   "vars": [
+    "hwWlanApMac",
+    "hwWlanApName",
+    "hwWlanApIfIndex",
+    "hwWlanApOpticalCurrent",
+    "hwApEntityPhysicalName",
+    "hwWlanApId"
+   ],
+   "cleared": true
+  },
   "1.3.6.1.4.1.2011.6.139.13.1.1.137": {
    "name": "hwApServiceInterruptAlertTrap",
    "mib": "HUAWEI-WLAN-AP-MIB",
@@ -16041,6 +17565,33 @@
     "APMAC",
     "APType"
    ]
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.141": {
+   "name": "hwApCPETunnelSpecFullTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "AP创建的CPE隧道数量达到最大规格告警。",
+   "vars": [
+    "hwWlanApMac",
+    "hwWlanApName",
+    "hwWlanApTunnelNum",
+    "hwWlanApId"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.1.142": {
+   "name": "hwApCPETunnelSpecFullRestoreTrap",
+   "mib": "HUAWEI-WLAN-AP-MIB",
+   "level": "info",
+   "facility": "system",
+   "meaning": "AP创建的CPE隧道数量达到最大规格告警恢复。",
+   "vars": [
+    "hwWlanApMac",
+    "hwWlanApName",
+    "hwWlanApTunnelNum",
+    "hwWlanApId"
+   ],
+   "cleared": true
   },
   "1.3.6.1.4.1.2011.6.139.13.1.1.143": {
    "name": "hwApEMDISessionOverloadTrap",
@@ -16389,6 +17940,64 @@
     "hwWlanApMac",
     "hwWlanApName",
     "hwWlanApId"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.15.1.1.5": {
+   "name": "hwWlanWidsFloodAttackDetectedTrap",
+   "mib": "WLAN",
+   "level": "critical",
+   "facility": "security",
+   "meaning": "发现泛洪攻击。",
+   "vars": [
+    "Monitor APMAC",
+    "Device Mac",
+    "Device channel",
+    "Attack type",
+    "Attack type string"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.15.1.1.9": {
+   "name": "hwWlanWidsWeakIvAttackDetectedTrap",
+   "mib": "WLAN",
+   "level": "critical",
+   "facility": "security",
+   "meaning": "发现弱IV向量攻击。",
+   "vars": [
+    "OID",
+    "Monitor APMAC",
+    "Device Mac",
+    "Device channel",
+    "Attack type",
+    "Attack type string"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.15.1.1.10": {
+   "name": "hwWlanWidsWeakIvAttackClearTrap",
+   "mib": "WLAN",
+   "level": "info",
+   "facility": "security",
+   "meaning": "弱IV向量攻击清除。",
+   "vars": [
+    "Monitor APMAC",
+    "Device Mac",
+    "Device channel",
+    "Attack type",
+    "Attack type string"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.15.1.1.11": {
+   "name": "hwWlanWidsPSKAttackDetectedTrap",
+   "mib": "WLAN",
+   "level": "critical",
+   "facility": "security",
+   "meaning": "发现暴力破解攻击。",
+   "vars": [
+    "Monitor APMAC",
+    "Device Mac",
+    "Device channel",
+    "Attack type",
+    "Attack type string"
    ]
   },
   "1.3.6.1.4.1.2011.6.139.15.1.1.13": {
@@ -16797,6 +18406,62 @@
     "hwWlanRadioInfoApId"
    ]
   },
+  "1.3.6.1.4.1.2011.6.139.16.1.1.1.24": {
+   "name": "hwApAccessChannelUtilExceedThresholdTrap",
+   "mib": "HUAWEI-WLAN-AP-RADIO-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "AP基于信道利用率关联超阈值告警。",
+   "vars": [
+    "hwWlanRadioInfoApMac",
+    "hwWlanApName",
+    "hwWlanRadioID",
+    "hwWlanRadioUacUserNum",
+    "hwWlanRadioInfoApId"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.16.1.1.1.25": {
+   "name": "hwApAccessChannelUtilExceedThresholdRecovTrap",
+   "mib": "HUAWEI-WLAN-AP-RADIO-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "AP基于信道利用率关联超阈值告警恢复。",
+   "vars": [
+    "hwWlanRadioInfoApMac",
+    "hwWlanApName",
+    "hwWlanRadioID",
+    "hwWlanRadioUacUserNum",
+    "hwWlanRadioInfoApId"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.16.1.1.1.26": {
+   "name": "hwApRoamChannelUtilExceedThresholdTrap",
+   "mib": "HUAWEI-WLAN-AP-RADIO-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "AP基于信道利用率漫游超阈值告警。",
+   "vars": [
+    "hwWlanRadioInfoApMac",
+    "hwWlanApName",
+    "hwWlanRadioID",
+    "hwWlanRadioUacUserNum",
+    "hwWlanRadioInfoApId"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.16.1.1.1.27": {
+   "name": "hwApRoamChannelUtilExceedThresholdRecovTrap",
+   "mib": "HUAWEI-WLAN-AP-RADIO-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "AP基于信道利用率漫游超阈值告警恢复。",
+   "vars": [
+    "hwWlanRadioInfoApMac",
+    "hwWlanApName",
+    "hwWlanRadioID",
+    "hwWlanRadioUacUserNum",
+    "hwWlanRadioInfoApId"
+   ]
+  },
   "1.3.6.1.4.1.2011.6.139.16.1.1.1.30": {
    "name": "hwRadioReachMaxUserPhySpecTrap",
    "mib": "HUAWEI-WLAN-AP-RADIO-MIB",
@@ -17047,6 +18712,41 @@
     "hwWlanApId"
    ]
   },
+  "1.3.6.1.4.1.2011.6.139.18.1.1.1.9": {
+   "name": "hwStationOnlineTrap",
+   "mib": "WLAN",
+   "level": "info",
+   "facility": "system",
+   "meaning": "用户上线信息告警，用户关联、重关联成功上线后，触发该告警。",
+   "vars": [
+    "ApMac",
+    "StaMac",
+    "StaRadioId",
+    "ApName",
+    "StaAccessChannel",
+    "StaRssi",
+    "StaTrapOccurTime",
+    "APID"
+   ],
+   "cleared": true
+  },
+  "1.3.6.1.4.1.2011.6.139.18.1.1.1.10": {
+   "name": "hwStationOfflineTrap",
+   "mib": "WLAN",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "用户下线信息告警，用户下线、离线时触发该告警。",
+   "vars": [
+    "ApMac",
+    "StaMac",
+    "StaRadioId",
+    "ApName",
+    "StaAccessChannel",
+    "StaRssi",
+    "StaTrapOccurTime",
+    "APID"
+   ]
+  },
   "1.3.6.1.4.1.2011.6.139.18.1.1.1.12": {
    "name": "hwStationIPConflictTrap",
    "mib": "HUAWEI-WLAN-STATION-MIB",
@@ -17118,6 +18818,28 @@
     "APID",
     "AlarmContent"
    ]
+  },
+  "1.3.6.1.4.1.2011.6.139.19.3.1.1": {
+   "name": "hwAcConfigInconsistTrap",
+   "mib": "HUAWEI-WLAN-AP-SERVICE-MIB",
+   "level": "warning",
+   "facility": "system",
+   "meaning": "AC间建立配置同步后出现配置不一致。",
+   "vars": [
+    "hwWlanRemoteAcIP",
+    "hwAcConfigInconsisitReason"
+   ]
+  },
+  "1.3.6.1.4.1.2011.6.139.19.3.1.2": {
+   "name": "hwAcConfigInconsistRestoreTrap",
+   "mib": "HUAWEI-WLAN-AP-SERVICE-MIB",
+   "level": "info",
+   "facility": "system",
+   "meaning": "AC间建立配置同步关系时配置恢复一致。",
+   "vars": [
+    "hwWlanRemoteAcIP"
+   ],
+   "cleared": true
   },
   "1.3.6.1.4.1.2011.6.139.19.3.1.3": {
    "name": "hwWlanAeroscoutLocationViaAcTrap",
@@ -30217,8 +31939,57 @@
    "name": "ifCounterDiscontinuityTime",
    "mib": "IF-MIB"
   },
+  "1.3.6.1.2.1.31.1.2.1.1": {
+   "name": "ifStackHigherLayer",
+   "mib": "IF-MIB"
+  },
+  "1.3.6.1.2.1.31.1.2.1.2": {
+   "name": "ifStackLowerLayer",
+   "mib": "IF-MIB"
+  },
+  "1.3.6.1.2.1.31.1.2.1.3": {
+   "name": "ifStackStatus",
+   "mib": "IF-MIB",
+   "enum": {
+    "1": "active",
+    "2": "notInService",
+    "3": "notReady",
+    "4": "createAndGo",
+    "5": "createAndWait",
+    "6": "destroy"
+   }
+  },
+  "1.3.6.1.2.1.31.1.4.1.1": {
+   "name": "ifRcvAddressAddress",
+   "mib": "IF-MIB"
+  },
+  "1.3.6.1.2.1.31.1.4.1.2": {
+   "name": "ifRcvAddressStatus",
+   "mib": "IF-MIB",
+   "enum": {
+    "1": "active",
+    "2": "notInService",
+    "3": "notReady",
+    "4": "createAndGo",
+    "5": "createAndWait",
+    "6": "destroy"
+   }
+  },
+  "1.3.6.1.2.1.31.1.4.1.3": {
+   "name": "ifRcvAddressType",
+   "mib": "IF-MIB",
+   "enum": {
+    "1": "other",
+    "2": "volatile",
+    "3": "nonVolatile"
+   }
+  },
   "1.3.6.1.2.1.31.1.5": {
    "name": "ifTableLastChange",
+   "mib": "IF-MIB"
+  },
+  "1.3.6.1.2.1.31.1.6": {
+   "name": "ifStackLastChange",
    "mib": "IF-MIB"
   },
   "1.3.6.1.2.1.47.1.1.1.1.1": {
@@ -30656,6 +32427,45 @@
    "name": "nlmLogVariableOpaqueVal",
    "mib": "NOTIFICATION-LOG-MIB"
   },
+  "1.3.6.1.2.1.138.1.2.1.1.4": {
+   "name": "isisSysLevelState",
+   "mib": "ISIS-RFC-MIB",
+   "enum": {
+    "1": "off",
+    "2": "on",
+    "3": "waiting",
+    "4": "overloaded"
+   }
+  },
+  "1.3.6.1.2.1.138.1.10.1.1": {
+   "name": "isisNotificationSysLevelIndex",
+   "mib": "ISIS-RFC-MIB",
+   "enum": {
+    "0": "none",
+    "1": "area",
+    "2": "domain"
+   }
+  },
+  "1.3.6.1.2.1.138.1.10.1.2": {
+   "name": "isisNotificationCircIfIndex",
+   "mib": "ISIS-RFC-MIB"
+  },
+  "1.3.6.1.2.1.138.1.10.1.10": {
+   "name": "isisPduBufferSize",
+   "mib": "ISIS-RFC-MIB"
+  },
+  "1.3.6.1.2.1.138.1.10.1.13": {
+   "name": "isisErrorOffset",
+   "mib": "ISIS-RFC-MIB"
+  },
+  "1.3.6.1.2.1.138.1.10.1.14": {
+   "name": "isisErrorTLVType",
+   "mib": "ISIS-RFC-MIB"
+  },
+  "1.3.6.1.2.1.138.1.10.1.15": {
+   "name": "isisNotificationAreaAddress",
+   "mib": "ISIS-RFC-MIB"
+  },
   "1.3.6.1.2.1.157.1.1.1.3": {
    "name": "pimInterfaceAddressType",
    "mib": "PIM-STD-MIB",
@@ -30730,6 +32540,10 @@
   },
   "1.3.6.1.2.1.207.1.1.1.1.3": {
    "name": "vrrpv3OperationsMasterIpAddr",
+   "mib": "VRRPV3-MIB"
+  },
+  "1.3.6.1.2.1.207.1.1.1.1.4": {
+   "name": "vrrpv3OperationsPrimaryIpAddr",
    "mib": "VRRPV3-MIB"
   },
   "1.3.6.1.2.1.207.1.2.5.1.2": {
@@ -30813,6 +32627,10 @@
   },
   "1.3.6.1.3.37.1.10.1.1.7": {
    "name": "isisPduOriginatingBufferSize",
+   "mib": "ISIS-MIB"
+  },
+  "1.3.6.1.3.37.1.10.1.1.8": {
+   "name": "isisPduProtocolsSupported",
    "mib": "ISIS-MIB"
   },
   "1.3.6.1.3.37.1.10.1.1.9": {
@@ -30955,12 +32773,32 @@
    "name": "hwSysReloadScheduleTime",
    "mib": "HUAWEI-SYS-MAN-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.19.1.3.3.1.9": {
+   "name": "hwSysReloadLicenseFile",
+   "mib": "HUAWEI-SYS-MAN-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.19.1.3.3.1.10": {
    "name": "hwSysReloadPatchFile",
    "mib": "HUAWEI-SYS-MAN-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.19.1.3.7.1.2": {
    "name": "hwSysSlaveSwitchChassisNum",
+   "mib": "HUAWEI-SYS-MAN-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.19.1.4.2.1.2": {
+   "name": "hwSysImageName",
+   "mib": "HUAWEI-SYS-MAN-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.19.1.4.2.1.6": {
+   "name": "hwSysImageReason",
+   "mib": "HUAWEI-SYS-MAN-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.19.1.5.2.1.2": {
+   "name": "hwSysCFGFileName",
+   "mib": "HUAWEI-SYS-MAN-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.19.1.5.2.1.5": {
+   "name": "hwSysCFGFileReason",
    "mib": "HUAWEI-SYS-MAN-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.19.1.8.5.1.1.14": {
@@ -31126,6 +32964,26 @@
     "65535": "unknown"
    }
   },
+  "1.3.6.1.4.1.2011.5.25.24.2.1.1.1.30": {
+   "name": "hwIsisProcDynamicName",
+   "mib": "HUAWEI-ISIS-CONF-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.1.3.1.26": {
+   "name": "hwIsisProcL1RedistMaxLimit",
+   "mib": "HUAWEI-ISIS-CONF-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.1.3.1.27": {
+   "name": "hwIsisProcL2RedistMaxLimit",
+   "mib": "HUAWEI-ISIS-CONF-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.1.3.1.28": {
+   "name": "hwIsisProcL1UpperRedistThreshold",
+   "mib": "HUAWEI-ISIS-CONF-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.24.2.1.3.1.29": {
+   "name": "hwIsisProcL2UpperRedistThreshold",
+   "mib": "HUAWEI-ISIS-CONF-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.2": {
    "name": "hwEntityOperStatus",
    "mib": "HUAWEI-ENTITY-EXTENT-MIB",
@@ -31180,6 +33038,14 @@
    "name": "hwXQoSTrafficSuppKnownUniDropPkts",
    "mib": "HUAWEI-XQoS-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.34.1.1": {
+   "name": "hwTCPProtocol",
+   "mib": "HUAWEI-TCP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.34.1.2": {
+   "name": "hwTCPVrfName",
+   "mib": "HUAWEI-TCP-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.38.1.3": {
    "name": "hwBfdSessLimitNumber",
    "mib": "HUAWEI-BFD-MIB"
@@ -31206,6 +33072,10 @@
   },
   "1.3.6.1.4.1.2011.5.25.38.2.3.1.7": {
    "name": "hwBfdSessBindIfName",
+   "mib": "HUAWEI-BFD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.38.2.3.1.8": {
+   "name": "hwBfdSessLocalDiscr",
    "mib": "HUAWEI-BFD-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.38.2.3.1.18": {
@@ -31274,6 +33144,10 @@
    "name": "hwBfdSessVsiName",
    "mib": "HUAWEI-BFD-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.38.2.3.1.34": {
+   "name": "hwBfdSessVsiPeerAddr",
+   "mib": "HUAWEI-BFD-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.38.2.3.1.35": {
    "name": "hwBfdSessDiscrAuto",
    "mib": "HUAWEI-BFD-MIB",
@@ -31281,6 +33155,14 @@
     "1": "enabled",
     "2": "disabled"
    }
+  },
+  "1.3.6.1.4.1.2011.5.25.38.2.3.1.36": {
+   "name": "hwBfdSessPeerIpv6Addr",
+   "mib": "HUAWEI-BFD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.38.2.3.1.38": {
+   "name": "hwBfdSessIpv6NextHop",
+   "mib": "HUAWEI-BFD-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.40.20.1.1.1.2": {
    "name": "hwUSAInterfaceName",
@@ -31296,6 +33178,14 @@
    "enum": {
     "1": "flowUp",
     "2": "flowDown"
+   }
+  },
+  "1.3.6.1.4.1.2011.5.25.41.1.1.1.1.13": {
+   "name": "hwIFExtSuppressStatus",
+   "mib": "HUAWEI-IF-EXT-MIB",
+   "enum": {
+    "0": "unsuppress",
+    "1": "suppress"
    }
   },
   "1.3.6.1.4.1.2011.5.25.41.1.1.2": {
@@ -31342,6 +33232,14 @@
    "name": "hwIfMonitorOutputRateThreshold",
    "mib": "HUAWEI-IF-EXT-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.41.1.12.1.1.1": {
+   "name": "hwIfName",
+   "mib": "HUAWEI-IF-EXT-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.41.1.20.3": {
+   "name": "hwCfmOverPhysicalName",
+   "mib": "HUAWEI-IF-EXT-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.42.1.1.1.3.1.19": {
    "name": "hwL2IfPortName",
    "mib": "HUAWEI-L2IF-MIB"
@@ -31362,6 +33260,10 @@
    "name": "hwMacLimitVlanId",
    "mib": "HUAWEI-L2MAM-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.42.2.1.4.1.3": {
+   "name": "hwMacLimitVsiName",
+   "mib": "HUAWEI-L2MAM-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.42.2.1.4.1.4": {
    "name": "hwMacLimitMaxMac",
    "mib": "HUAWEI-L2MAM-MIB"
@@ -31370,8 +33272,28 @@
    "name": "hwMacDynAddressLearnNum",
    "mib": "HUAWEI-L2MAM-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.42.2.1.5.1.1": {
+   "name": "hwMacEntityUsage",
+   "mib": "HUAWEI-L2MAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.42.2.1.5.1.2": {
+   "name": "hwMacEntityUsageThreshold",
+   "mib": "HUAWEI-L2MAM-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.42.2.1.11.1.3": {
    "name": "hwPortSecurityProtectAction",
+   "mib": "HUAWEI-L2MAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.42.2.1.26.1": {
+   "name": "hwL2ProtocolTunnelTrapPortName",
+   "mib": "HUAWEI-L2MAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.42.2.1.26.2": {
+   "name": "hwL2ProtocolTunnelTrapProtocolName",
+   "mib": "HUAWEI-L2MAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.42.2.1.26.3": {
+   "name": "hwL2ProtocolTunnelTrapDropThreshold",
    "mib": "HUAWEI-L2MAM-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.42.3.1.5.1": {
@@ -31700,6 +33622,10 @@
   },
   "1.3.6.1.4.1.2011.5.25.112.1.14.1.7": {
    "name": "hwDhcpSnpBindPVlanId",
+   "mib": "HUAWEI-DHCP-SNOOPING-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.112.1.14.1.11": {
+   "name": "hwDhcpSnpBindMac",
    "mib": "HUAWEI-DHCP-SNOOPING-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.112.1.15.1.1": {
@@ -32527,6 +34453,46 @@
    "name": "hwEthernetARPThresholdStaticNumber",
    "mib": "HUAWEI-ETHARP-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.123.1.28.1": {
+   "name": "hwEthernetARPIPConflictIPAddress",
+   "mib": "HUAWEI-ETHARP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.123.1.28.2": {
+   "name": "hwEthernetARPIPConflictLocalInterfaceName",
+   "mib": "HUAWEI-ETHARP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.123.1.28.3": {
+   "name": "hwEthernetARPIPConflictLocalMAC",
+   "mib": "HUAWEI-ETHARP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.123.1.28.4": {
+   "name": "hwEthernetARPIPConflictLocalVLAN",
+   "mib": "HUAWEI-ETHARP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.123.1.28.5": {
+   "name": "hwEthernetARPIPConflictLocalCEVLAN",
+   "mib": "HUAWEI-ETHARP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.123.1.28.6": {
+   "name": "hwEthernetARPIPConflictReceiveInterfaceName",
+   "mib": "HUAWEI-ETHARP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.123.1.28.7": {
+   "name": "hwEthernetARPIPConflictReceiveMAC",
+   "mib": "HUAWEI-ETHARP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.123.1.28.8": {
+   "name": "hwEthernetARPIPConflictReceiveVLAN",
+   "mib": "HUAWEI-ETHARP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.123.1.28.9": {
+   "name": "hwEthernetARPIPConflictReceiveCEVLAN",
+   "mib": "HUAWEI-ETHARP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.123.1.28.10": {
+   "name": "hwEthernetARPIPConflictType",
+   "mib": "HUAWEI-ETHARP-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.123.1.39.1": {
    "name": "hwEthernetARPEntrySpecValue",
    "mib": "HUAWEI-ETHARP-MIB"
@@ -32687,6 +34653,94 @@
    "name": "hwLldpPortConfigIfIndex",
    "mib": "HUAWEI-LLDP-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.3.1.1": {
+   "name": "hwDot3ahEfmPeerMacAddress",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.2": {
+   "name": "hwDot3ahEfmEventLogTimestamp",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.3": {
+   "name": "hwDot3ahEfmEventLogOui",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.4": {
+   "name": "hwDot3ahEfmEventLogType",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.5": {
+   "name": "hwDot3ahEfmEventLogLocation",
+   "mib": "HUAWEI-ETHOAM-MIB",
+   "enum": {
+    "1": "local",
+    "2": "remote"
+   }
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.6": {
+   "name": "hwDot3ahEfmEventLogWindowHi",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.7": {
+   "name": "hwDot3ahEfmEventLogWindowLo",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.8": {
+   "name": "hwDot3ahEfmEventLogThresholdHi",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.9": {
+   "name": "hwDot3ahEfmEventLogThresholdLo",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.10": {
+   "name": "hwDot3ahEfmEventLogValue",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.11": {
+   "name": "hwDot3ahEfmEventLogRunningTotal",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.2.2.7.1.12": {
+   "name": "hwDot3ahEfmEventLogEventTotal",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.4.1.2.1.19": {
+   "name": "hwTestMessageSendFinished",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.4.1.3.1.11": {
+   "name": "hwTestMessageResultSendPackets",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.4.1.3.1.12": {
+   "name": "hwTestMessageResultReceivedPackets",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.4.1.3.1.13": {
+   "name": "hwTestMessageResultPacketsLost",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.4.1.3.1.14": {
+   "name": "hwTestMessageResultSendBytes",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.4.1.3.1.15": {
+   "name": "hwTestMessageResultReceivedBytes",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.4.1.3.1.16": {
+   "name": "hwTestMessageResultBytesLost",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.4.1.3.1.17": {
+   "name": "hwTestMessageBeginTimeStamp",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.136.1.4.1.3.1.18": {
+   "name": "hwTestMessageEndTimeStamp",
+   "mib": "HUAWEI-ETHOAM-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.136.1.8.2.3.1.1": {
    "name": "hwCfmOneDelayTrapLogMacAddress",
    "mib": "HUAWEI-ETHOAM-MIB"
@@ -32823,6 +34877,14 @@
     "29": "modifyMp2mp"
    }
   },
+  "1.3.6.1.4.1.2011.5.25.145.5.1": {
+   "name": "hwTnlDestination",
+   "mib": "HUAWEI-RM-EXT-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.145.5.2": {
+   "name": "hwTnlPolicy",
+   "mib": "HUAWEI-RM-EXT-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.145.8.1": {
    "name": "hwCurIpv4PrefixNum",
    "mib": "HUAWEI-RM-EXT-MIB"
@@ -32837,6 +34899,27 @@
   },
   "1.3.6.1.4.1.2011.5.25.145.9.2": {
    "name": "hwIpv6PrefixLimitValue",
+   "mib": "HUAWEI-RM-EXT-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.145.24.1": {
+   "name": "hwNhmRestrainType",
+   "mib": "HUAWEI-RM-EXT-MIB",
+   "enum": {
+    "1": "routerelay",
+    "2": "tunnelrelay",
+    "3": "ipv6routerelay"
+   }
+  },
+  "1.3.6.1.4.1.2011.5.25.145.24.2": {
+   "name": "hwNhmRestrainKey",
+   "mib": "HUAWEI-RM-EXT-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.145.24.3": {
+   "name": "hwNhmRestrainVpnName",
+   "mib": "HUAWEI-RM-EXT-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.145.24.4": {
+   "name": "hwNhmRestrainNextHop",
    "mib": "HUAWEI-RM-EXT-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.147.1.1.1": {
@@ -33169,6 +35252,58 @@
    "name": "hwMgmdInstanceName",
    "mib": "HUAWEI-MGMD-STD-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.17": {
+   "name": "hwMgmdNotificationAddressType",
+   "mib": "HUAWEI-MGMD-STD-MIB",
+   "enum": {
+    "0": "unknown",
+    "1": "ipv4",
+    "2": "ipv6",
+    "3": "ipv4z",
+    "4": "ipv6z",
+    "16": "dns"
+   }
+  },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.18": {
+   "name": "hwMgmdTotalLimitCurrentCount",
+   "mib": "HUAWEI-MGMD-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.19": {
+   "name": "hwMgmdTotalLimitThreshold",
+   "mib": "HUAWEI-MGMD-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.20": {
+   "name": "hwMgmdHostStarGCurrentCount",
+   "mib": "HUAWEI-MGMD-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.21": {
+   "name": "hwMgmdHostStarGThreshold",
+   "mib": "HUAWEI-MGMD-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.22": {
+   "name": "hwMgmdHostStarGTotalCount",
+   "mib": "HUAWEI-MGMD-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.23": {
+   "name": "hwMgmdHostNotificationSrcAddr",
+   "mib": "HUAWEI-MGMD-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.24": {
+   "name": "hwMgmdHostNotificationGrpAddr",
+   "mib": "HUAWEI-MGMD-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.25": {
+   "name": "hwMgmdHostSGCurrentCount",
+   "mib": "HUAWEI-MGMD-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.26": {
+   "name": "hwMgmdHostSGThreshold",
+   "mib": "HUAWEI-MGMD-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.3.2.27": {
+   "name": "hwMgmdHostSGTotalCount",
+   "mib": "HUAWEI-MGMD-STD-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.149.4.1.1.1.3": {
    "name": "hwPimInterfaceAddressType",
    "mib": "HUAWEI-PIM-STD-MIB",
@@ -33291,6 +35426,50 @@
   },
   "1.3.6.1.4.1.2011.5.25.149.4.1.60": {
    "name": "hwPimInstanceName",
+   "mib": "HUAWEI-PIM-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.4.1.62": {
+   "name": "hwPimNotificationAddressType",
+   "mib": "HUAWEI-PIM-STD-MIB",
+   "enum": {
+    "0": "unknown",
+    "1": "ipv4",
+    "2": "ipv6",
+    "3": "ipv4z",
+    "4": "ipv6z",
+    "16": "dns"
+   }
+  },
+  "1.3.6.1.4.1.2011.5.25.149.4.1.63": {
+   "name": "hwPimStarGCurrentCount",
+   "mib": "HUAWEI-PIM-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.4.1.64": {
+   "name": "hwPimStarGTotalCount",
+   "mib": "HUAWEI-PIM-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.4.1.65": {
+   "name": "hwPimStarGThreshold",
+   "mib": "HUAWEI-PIM-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.4.1.66": {
+   "name": "hwPimSGCurrentCount",
+   "mib": "HUAWEI-PIM-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.4.1.67": {
+   "name": "hwPimSGTotalCount",
+   "mib": "HUAWEI-PIM-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.4.1.68": {
+   "name": "hwPimSGThreshold",
+   "mib": "HUAWEI-PIM-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.4.1.69": {
+   "name": "hwPimNotificationSrcAddr",
+   "mib": "HUAWEI-PIM-STD-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.149.4.1.70": {
+   "name": "hwPimNotificationGrpAddr",
    "mib": "HUAWEI-PIM-STD-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.155.3.1.1": {
@@ -33419,6 +35598,10 @@
   },
   "1.3.6.1.4.1.2011.5.25.157.1.14.1.1.64": {
    "name": "hwPhysicalPortCrcErrorRatioInterval",
+   "mib": "HUAWEI-PORT-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.157.1.16.1.1.1": {
+   "name": "hwPortProtectGroupId",
    "mib": "HUAWEI-PORT-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.160.1.1.1.8": {
@@ -33757,6 +35940,50 @@
     "6": "cleared"
    }
   },
+  "1.3.6.1.4.1.2011.5.25.180.5.3.1.1.1": {
+   "name": "hwAlarmMaskIfName",
+   "mib": "HUAWEI-ALARM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.180.5.3.1.1.2": {
+   "name": "hwAlarmMaskBasedOnIfnameRowStatus",
+   "mib": "HUAWEI-ALARM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.180.5.4.1": {
+   "name": "hwAlarmDelaySuppressionEnable",
+   "mib": "HUAWEI-ALARM-MIB",
+   "enum": {
+    "1": "enable",
+    "2": "disable"
+   }
+  },
+  "1.3.6.1.4.1.2011.5.25.180.5.4.2.1.1": {
+   "name": "hwAlarmDelaySuppressionCausePersistPeriod",
+   "mib": "HUAWEI-ALARM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.180.5.4.2.1.2": {
+   "name": "hwAlarmDelaySuppressionClearPersistPeriod",
+   "mib": "HUAWEI-ALARM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.180.5.5.1": {
+   "name": "hwAlarmCorrAnalyzeSuppressionEnable",
+   "mib": "HUAWEI-ALARM-MIB",
+   "enum": {
+    "1": "enable",
+    "2": "disable"
+   }
+  },
+  "1.3.6.1.4.1.2011.5.25.180.5.5.2": {
+   "name": "hwAlarmCorrAnalyzeSuppressionRootCauseIndication",
+   "mib": "HUAWEI-ALARM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.180.5.5.3": {
+   "name": "hwAlarmCorrAnalyzeSuppressionParentSequence",
+   "mib": "HUAWEI-ALARM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.180.5.5.4.1.1": {
+   "name": "hwAlarmCorrAnalyzeSuppressionStatus",
+   "mib": "HUAWEI-ALARM-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.180.6.1.1.1.1": {
    "name": "hwEventName",
    "mib": "HUAWEI-ALARM-MIB"
@@ -33772,6 +35999,14 @@
     "5": "indeterminate",
     "6": "cleared"
    }
+  },
+  "1.3.6.1.4.1.2011.5.25.180.6.4.1": {
+   "name": "hwEventDelaySuppressionEnable",
+   "mib": "HUAWEI-ALARM-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.180.6.4.2.1.1": {
+   "name": "hwEventDelaySuppressionCausePersistPeriod",
+   "mib": "HUAWEI-ALARM-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.182.1.14": {
    "name": "hwLdpVirtualTunnelFEC",
@@ -34009,6 +36244,22 @@
   "1.3.6.1.4.1.2011.5.25.195.3.1.4": {
    "name": "hwPoePortPriority",
    "mib": "HUAWEI-POE-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.207.1.2.1.1.1": {
+   "name": "hwUserInfoIndex",
+   "mib": "HUAWEI-LINE-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.207.1.2.1.1.2": {
+   "name": "hwUserInfoName",
+   "mib": "HUAWEI-LINE-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.207.1.2.1.1.3": {
+   "name": "hwUserInfoIpAddr",
+   "mib": "HUAWEI-LINE-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.207.1.2.1.1.4": {
+   "name": "hwUserInfoChannel",
+   "mib": "HUAWEI-LINE-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.212.1.1": {
    "name": "hwICEnable",
@@ -34382,6 +36633,26 @@
     "9": "ipv6dyn"
    }
   },
+  "1.3.6.1.4.1.2011.5.25.219.1.5.1.1": {
+   "name": "hwEntityThresholdType",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.5.1.2": {
+   "name": "hwEntityThresholdValue",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.5.1.3": {
+   "name": "hwEntityThresholdCurrent",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.5.1.4": {
+   "name": "hwEntityThresholdCritical",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.5.1.5": {
+   "name": "hwEntityThresholdWarning",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.219.1.5.2": {
    "name": "hwEntityThresholdValue",
    "mib": "HUAWEI-ENTITY-TRAP-MIB"
@@ -34406,8 +36677,52 @@
    "name": "hwUserDefChannel",
    "mib": "HUAWEI-ENTITY-TRAP-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.219.1.8": {
+   "name": "hwSoftwareVersion",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.9": {
+   "name": "hwStartupSoftwareFileName",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.10": {
+   "name": "hwStorageDevName",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.219.1.13": {
    "name": "hwEntityTrapReasonDescr",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.16": {
+   "name": "hwOpticalVendorSN",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.60": {
+   "name": "hwCapCurSipfpmFlowRate",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.61": {
+   "name": "hwCapUpperSipfpmFlowThreshold",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.62": {
+   "name": "hwCapLowerSipfpmFlowThreshold",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.63": {
+   "name": "hwEntityCpeRemoteStationMAC",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.65": {
+   "name": "hwCapCurSACSessionRate",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.66": {
+   "name": "hwCapUpperSACSessionThreshold",
+   "mib": "HUAWEI-ENTITY-TRAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.219.1.67": {
+   "name": "hwCapLowerSACSessionThreshold",
    "mib": "HUAWEI-ENTITY-TRAP-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.219.1.71": {
@@ -34494,8 +36809,32 @@
    "name": "hwLspHandle",
    "mib": "HUAWEI-LSP-PING-TRACE-TRAP-MIB"
   },
+  "1.3.6.1.4.1.2011.5.25.307.1.1.1": {
+   "name": "hwVpVmVlan",
+   "mib": "HUAWEI-VP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.307.1.1.2": {
+   "name": "hwVpVmMac",
+   "mib": "HUAWEI-VP-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.307.1.1.3": {
+   "name": "hwVpVmProfileId",
+   "mib": "HUAWEI-VP-MIB"
+  },
   "1.3.6.1.4.1.2011.5.25.309.1.2.1.1": {
    "name": "hwHsbGroupId",
+   "mib": "HUAWEI-ESAP-HOT-STANDBY-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.309.1.4.1.1": {
+   "name": "hwHsbServiceId",
+   "mib": "HUAWEI-ESAP-HOT-STANDBY-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.309.1.6.1": {
+   "name": "hwHsbLocalSoftVersion",
+   "mib": "HUAWEI-ESAP-HOT-STANDBY-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.309.1.6.2": {
+   "name": "hwHsbPeerSoftVersion",
    "mib": "HUAWEI-ESAP-HOT-STANDBY-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.311.5.2.1.2": {
@@ -34591,6 +36930,22 @@
   "1.3.6.1.4.1.2011.5.25.323.1.8": {
    "name": "hwVbstConflictDescription",
    "mib": "HUAWEI-VBST-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.325.3.1.1": {
+   "name": "hwEsapMdnsGatewayRecType",
+   "mib": "HUAWEI-ESAP-MDNS-GATEWAY-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.325.3.1.2": {
+   "name": "hwEsapMdnsGatewayRecNumThreshold",
+   "mib": "HUAWEI-ESAP-MDNS-GATEWAY-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.325.3.1.3": {
+   "name": "hwEsapMdnsGatewayRecNumCurrent",
+   "mib": "HUAWEI-ESAP-MDNS-GATEWAY-MIB"
+  },
+  "1.3.6.1.4.1.2011.5.25.325.3.1.4": {
+   "name": "hwEsapMdnsGatewayRecNumSpec",
+   "mib": "HUAWEI-ESAP-MDNS-GATEWAY-MIB"
   },
   "1.3.6.1.4.1.2011.5.25.327.5.2.1.14": {
    "name": "hwVermngUpgradeInfoAsErrorCode",
@@ -34993,6 +37348,94 @@
    "name": "hwPKICrlMaxLength",
    "mib": "HUAWEI-SECURITY-PKI-MIB"
   },
+  "1.3.6.1.4.1.2011.6.139.9.5.2.1": {
+   "name": "hwWlanCapwapLinkPeerIP",
+   "mib": "HUAWEI-WLAN-CAPWAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.2.2": {
+   "name": "hwWlanCapwapLinkPeerPort",
+   "mib": "HUAWEI-WLAN-CAPWAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.2.3": {
+   "name": "hwWlanCapwapLinkLocalIP",
+   "mib": "HUAWEI-WLAN-CAPWAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.2.4": {
+   "name": "hwWlanCapwapLinkLocalPort",
+   "mib": "HUAWEI-WLAN-CAPWAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.9.5.2.5": {
+   "name": "hwWlanCapwapSecurityPara",
+   "mib": "HUAWEI-WLAN-CAPWAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.1.8.1.1": {
+   "name": "hwWlanMainAcMac",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.1.8.1.2": {
+   "name": "hwWlanBackupLicense",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.1.8.1.4": {
+   "name": "hwWlanLicenseBackupTime",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.1.8.1.5": {
+   "name": "hwWlanLicenseBackType",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.1": {
+   "name": "hwWlanShareLicAcMac",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.2": {
+   "name": "hwWlanShareLicNum",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.3": {
+   "name": "hwWlanPoolTotalLicNum",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.4": {
+   "name": "hwWlanPoolSelfShareLicNum",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.5": {
+   "name": "hwWlanStaMaxNum",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.6": {
+   "name": "hwWlanStaCurNum",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.7": {
+   "name": "hwWlanWapiSecurityProfileName",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.8": {
+   "name": "hwWlanWapiCertType",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.9": {
+   "name": "hwWlanWapiCertFileName",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.10": {
+   "name": "hwWlanWapiCertStartTime",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.11": {
+   "name": "hwWlanWapiCertEndTime",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.12": {
+   "name": "hwWlanPeerACID",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.12.3.2.13": {
+   "name": "hwWlanDisconnectReason",
+   "mib": "HUAWEI-WLAN-GLOBAL-MIB"
+  },
   "1.3.6.1.4.1.2011.6.139.12.3.2.14": {
    "name": "hwWlanSecurityProfileName",
    "mib": "HUAWEI-WLAN-GLOBAL-MIB"
@@ -35013,8 +37456,28 @@
    "name": "hwApExpectPowerWorkMode",
    "mib": "HUAWEI-WLAN-AP-MIB"
   },
+  "1.3.6.1.4.1.2011.6.139.13.1.2.65": {
+   "name": "hwAPDiskThresholdWarning",
+   "mib": "HUAWEI-WLAN-AP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.2.66": {
+   "name": "hwAPDiskThresholdCurrent",
+   "mib": "HUAWEI-WLAN-AP-MIB"
+  },
   "1.3.6.1.4.1.2011.6.139.13.1.2.73": {
    "name": "hwWlanApTemperatureType",
+   "mib": "HUAWEI-WLAN-AP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.2.74": {
+   "name": "hwWlanApPowerInsufficientImpact",
+   "mib": "HUAWEI-WLAN-AP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.2.75": {
+   "name": "hwWlanApOpticalVoltage",
+   "mib": "HUAWEI-WLAN-AP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.2.76": {
+   "name": "hwWlanApOpticalCurrent",
    "mib": "HUAWEI-WLAN-AP-MIB"
   },
   "1.3.6.1.4.1.2011.6.139.13.1.2.77": {
@@ -35023,6 +37486,14 @@
   },
   "1.3.6.1.4.1.2011.6.139.13.1.2.78": {
    "name": "hwRemainTime",
+   "mib": "HUAWEI-WLAN-AP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.2.80": {
+   "name": "hwWlanApTunnelNum",
+   "mib": "HUAWEI-WLAN-AP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.13.1.2.81": {
+   "name": "hwWlanAcCfgCountryCode",
    "mib": "HUAWEI-WLAN-AP-MIB"
   },
   "1.3.6.1.4.1.2011.6.139.13.1.2.82": {
@@ -35113,6 +37584,10 @@
    "name": "hwWlanApSoftwareVersion",
    "mib": "HUAWEI-WLAN-AP-MIB"
   },
+  "1.3.6.1.4.1.2011.6.139.13.3.3.1.28": {
+   "name": "hwWlanApIpv6Address",
+   "mib": "HUAWEI-WLAN-AP-MIB"
+  },
   "1.3.6.1.4.1.2011.6.139.13.3.3.1.67": {
    "name": "hwWlanApId",
    "mib": "HUAWEI-WLAN-AP-MIB"
@@ -35167,6 +37642,14 @@
   },
   "1.3.6.1.4.1.2011.6.139.17.1.1.1.11": {
    "name": "hwWlanVapApId",
+   "mib": "HUAWEI-WLAN-VAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.17.2.2.1": {
+   "name": "hwVapMaxNum",
+   "mib": "HUAWEI-WLAN-VAP-MIB"
+  },
+  "1.3.6.1.4.1.2011.6.139.17.2.2.6": {
+   "name": "hwVapCurNum",
    "mib": "HUAWEI-WLAN-VAP-MIB"
   },
   "1.3.6.1.4.1.2011.6.139.18.1.1.2.19": {

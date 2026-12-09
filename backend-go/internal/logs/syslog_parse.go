@@ -75,12 +75,8 @@ func ParseSyslogMessage(raw string, receivedAt time.Time) SyslogParsedMessage {
 		cleanMsg := vrpSyslogCIDPrefix.ReplaceAllString(strings.TrimSpace(message), "")
 		message = cleanMsg
 
-		if mapped, exists := vrpModuleFacilities[strings.ToLower(strings.TrimSpace(module))]; exists {
-			if !ok || facility == "system" || facility == "other" {
-				facility = mapped
-			}
-		} else if !ok || facility == "system" || facility == "other" {
-			facility = detectLogFacility(cleanMsg)
+		if !ok || facility == "system" || facility == "other" {
+			facility = vrpModuleToFacility(module, cleanMsg)
 		}
 
 		if process == "" || strings.HasPrefix(process, "%%") {

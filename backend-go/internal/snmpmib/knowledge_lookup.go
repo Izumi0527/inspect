@@ -81,7 +81,7 @@ func (c *HuaweiKnowledgeCatalog) LookupAlarm(oid string, eventID ...string) (Ala
 		target := strings.TrimSpace(eventID[0])
 		if target != "" {
 			for _, variant := range cloned.Variants {
-				if strings.TrimSpace(variant.SubID) == target || strings.TrimSpace(variant.AlarmID) == target {
+				if matchAlarmVariantID(variant, target) {
 					applyAlarmVariant(&cloned, variant)
 					break
 				}
@@ -89,6 +89,22 @@ func (c *HuaweiKnowledgeCatalog) LookupAlarm(oid string, eventID ...string) (Ala
 		}
 	}
 	return cloned, true
+}
+
+func matchAlarmVariantID(variant AlarmVariantEntry, target string) bool {
+	subID := strings.TrimSpace(variant.SubID)
+	alarmID := strings.TrimSpace(variant.AlarmID)
+	if subID == target || alarmID == target {
+		return true
+	}
+	startStr, endStr, hasRange := strings.Cut(subID, "-")
+	if !hasRange {
+		return false
+	}
+	start, err1 := strconv.Atoi(strings.TrimSpace(startStr))
+	end, err2 := strconv.Atoi(strings.TrimSpace(endStr))
+	val, err3 := strconv.Atoi(target)
+	return err1 == nil && err2 == nil && err3 == nil && start >= 0 && start <= end && val >= start && val <= end
 }
 
 // LookupLog 按模块名与助记符（大小写不敏感）精确查找官方 VRP 日志知识。

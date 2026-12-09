@@ -350,6 +350,31 @@ const VRP_MODULE_LABELS: Readonly<Record<string, string>> = {
   IFMCOMM: '接口公共管理',
   SYSMNG: '系统管理',
   WEBM: 'Web 网管',
+  // AC/FIT AP (V200R022C00) & S1720/S2700/S5700/S6720 (V200R011C10) 新增高频日志与告警模块
+  ACL: 'ACL 访问控制',
+  ADP_MSTP: 'MSTP 适配',
+  AV: '反病毒检测',
+  CMPM: '云管理性能监控',
+  DNSSNP: 'DNS Snooping',
+  ENVMON: '环境监控',
+  FMS: '告警管理服务',
+  IPLPM: 'IP 链路性能测量',
+  IPS: '入侵防御',
+  'ISIS-STD': 'IS-IS 标准路由',
+  L2BPTNL: '二层协议透明传输',
+  MON: '系统监控',
+  NAT: 'NAT 地址转换',
+  OAM: '以太网 OAM',
+  REG_CENTER: '云管理注册中心',
+  SACADP: '智能应用控制',
+  SMART_UPGRADE: '智能升级',
+  SSLA: 'SSL 安全策略',
+  TACACS: 'TACACS 认证',
+  TIME: '时钟管理',
+  UCC: '统一通信与协作',
+  URL: 'URL 过滤',
+  WCWP: '无线 CAPWAP 隧道',
+  WSRV: '无线业务管理',
 }
 
 /**
@@ -359,7 +384,9 @@ const VRP_MODULE_LABELS: Readonly<Record<string, string>> = {
 export function describeVRPModule(raw: string | undefined | null): string | undefined {
   const text = String(raw ?? '').trim().toUpperCase()
   if (!text) return undefined
-  return VRP_MODULE_LABELS[text]
+  return Object.prototype.hasOwnProperty.call(VRP_MODULE_LABELS, text)
+    ? VRP_MODULE_LABELS[text]
+    : undefined
 }
 
 /**

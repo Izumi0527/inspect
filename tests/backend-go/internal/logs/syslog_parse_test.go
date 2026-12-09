@@ -143,4 +143,41 @@ func TestParseSyslogMessage_HuaweiVRPAndV600Headers(t *testing.T) {
 			t.Fatalf("Timestamp=%v, want %v", parsed.Timestamp, wantTS)
 		}
 	})
+
+	t.Run("AC/AP与S1720新增VRP模块通过官方全量表映射facility", func(t *testing.T) {
+		cases := []struct {
+			module string
+			sev    string
+			mnem   string
+			want   string
+		}{
+			{"IPS", "4", "DETECT", "security"},
+			{"AV", "4", "VIRUS", "security"},
+			{"URL", "4", "FILTER", "security"},
+			{"ADP_MSTP", "5", "ADD_BINDVLAN", "switching"},
+			{"FMS", "4", "ALARM_STORM", "snmp"},
+			{"IPLPM", "4", "LOSS_EXCEED", "routing"},
+			{"OAM", "4", "CFM_LOG", "interface"},
+		}
+		for _, tc := range cases {
+			raw := "<134>Nov 20 10:15:20 AC6805 %%01" + tc.module + "/" + tc.sev + "/" + tc.mnem + "(l):CID=0x1;test payload."
+			parsed := logs.ParseSyslogMessage(raw, receivedAt)
+			if parsed.Facility != tc.want {
+				t.Fatalf("module=%s Facility=%q, want %q", tc.module, parsed.Facility, tc.want)
+			}
+			if parsed.Process != tc.module {
+				t.Fatalf("module=%s Process=%q, want %q", tc.module, parsed.Process, tc.module)
+			}
+		}
+
+		// 小写模块名仍应通过官方全量表映射，未收录模块则回退正文关键词推断
+		lowerRaw := "<134>Nov 20 10:15:20 AC6805 %%01ips/4/DETECT(l):CID=0x1;attack blocked."
+		if got := logs.ParseSyslogMessage(lowerRaw, receivedAt); got.Facility != "security" {
+			t.Fatalf("lowercase module ips Facility=%q, want security", got.Facility)
+		}
+		unknownRaw := "<134>Nov 20 10:15:20 AC6805 %%01UNKNOWNMOD/4/EVT(l):CID=0x1;Route table changed."
+		if got := logs.ParseSyslogMessage(unknownRaw, receivedAt); got.Facility != "routing" {
+			t.Fatalf("unknown module fallback Facility=%q, want routing", got.Facility)
+		}
+	})
 }

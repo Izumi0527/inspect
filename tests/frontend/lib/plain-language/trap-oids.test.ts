@@ -179,6 +179,16 @@ describe('词典数据完整性', () => {
     expect(result.trap?.name).toBe('mplsXCUp')
   })
 
+  it('收录 AC/FIT AP 与 S1720 新增告警（含 WLAN 与 MCAST）', () => {
+    expect(TRAP_OID_DICTIONARY['1.3.6.1.4.1.2011.5.25.227.2.1.104']?.name).toBe(
+      'hwCapwapNoFragmentAlarm',
+    )
+    expect(TRAP_OID_DICTIONARY['1.3.6.1.4.1.2011.5.25.227.2.1.8']?.name).toBe(
+      'hwBoardL2mcResLack',
+    )
+    expect(TRAP_OID_DICTIONARY['1.3.6.1.4.1.2011.5.4.1.35']).toBeUndefined()
+  })
+
   it('trap-oids.ts 源码中不得包含形似 RFC 1918 私有 IPv4 的点分字面量', () => {
     const trapOidsPath = path.resolve(
       __dirname,

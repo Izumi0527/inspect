@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""从华为 S 系列 V200R024C00 官方产品文档（MIB 上/下册、日志参考、告警处理 4 份 .docx）
+"""从华为官方产品文档（S300/S500/S2700/S5700/S6700 V200R024C00、FutureMatrix V200R025C00、
+无线接入控制器 AC/FIT AP V200R022C00、S1720/S2700/S5700/S6720 V200R011C10 .docx）
 安全流式抽取全量知识库、兼容版 Trap 词典与 VRP 模块设施映射表。
 
 产物：
@@ -43,11 +44,31 @@ OID_RE = re.compile(r'^\d+(\.\d+)+$')
 IDENT_RE = re.compile(r'[A-Za-z][A-Za-z0-9]+')
 ENUM_RE = re.compile(r'([A-Za-z][A-Za-z0-9_-]*)\s*[(（]\s*(\d+)\s*[)）]')
 MIB_HEADING_RE = re.compile(r'^\d+(?:\.\d+)*\s+([A-Za-z0-9_-]*MIB[A-Za-z0-9_-]*)$')
-ALARM_HEADING_RE = re.compile(r'^\d+(?:\.\d+)*\s+([A-Za-z0-9_-]+)_(\d+(?:\.\d+)+)\s+(\S+)(?:\s+(\d+))?$')
+ALARM_HEADING_RE = re.compile(r'^\d+(?:\.\d+)*\s+([A-Za-z0-9_-]+)_(\d+(?:\.\d+)+)\s+(\S+)(?:\s+(\d+(?:-\d+)?))?$')
 LOG_HEADING_RE = re.compile(r'^[\d.]+\s+([A-Za-z0-9_-]+)/(\d)/([A-Za-z0-9_-]+)')
 CAUSE_LABEL_RE = re.compile(r'^原因\s*\d+\s*[:：]?$')
 TRAP_VAR_HEADERS = ('绑定变量', 'Binding Variable')
-NODE_TYPE_HEADER = '数据类型'
+NODE_TYPE_HEADERS = ('数据类型', 'Data Type')
+SNMP_ACCESS_VALUES = {
+    'read-only', 'read-write', 'read-create',
+    'not-accessible', 'accessible-for-notify', 'write-only',
+}
+MIB_STATUS_VALUES = {'current', 'deprecated', 'obsolete'}
+SMI_TYPE_PREFIX_RE = re.compile(
+    r'^(?:INTEGER|Integer32|Unsigned32|OCTET\s+STRING|DisplayString|IpAddress|'
+    r'Counter32|Counter64|Gauge32|TimeTicks|TruthValue|RowStatus|MacAddress|'
+    r'InetAddress|BITS|OBJECT\s+IDENTIFIER|AutonomousType|DateAndTime|'
+    r'PhysAddress|SnmpAdminString|InterfaceIndex|StorageType|TestAndIncr)\b',
+    re.IGNORECASE,
+)
+ALARM_SECTION_TITLES = {
+    '告警解释', '告警属性', '告警属性表', '告警参数', '告警参数表',
+    '对系统的影响', '对系统影响', '可能原因', '可能的原因', '处理步骤', '参考信息',
+}
+LOG_SECTION_TITLES = {
+    '日志信息', '日志含义', '日志参数', '日志参数表',
+    '可能原因', '可能的原因', '处理步骤', '参考信息',
+}
 REASON_NAME_RE = re.compile(r'Reason(Descr|Info)?$')
 SEVERITY_WORDS = {'cleared', 'indeterminate', 'critical', 'major', 'minor', 'warning'}
 ALARM_MIB_VARBIND_PREFIXES = (
@@ -94,33 +115,37 @@ FACILITY_MIB_RULES = [
     ('switching', ('BRIDGE-MIB', 'P-BRIDGE-MIB', 'Q-BRIDGE-MIB', 'HUAWEI-MSTP-MIB', 'HUAWEI-L2VLAN-MIB', 'HUAWEI-L2MAM-MIB',
                    'HUAWEI-L2IF-MIB', 'HUAWEI-STACK-MIB', 'HUAWEI-CSS-MIB', 'HUAWEI-M-LAG-MIB', 'HUAWEI-MLAG-MIB',
                    'HUAWEI-ERPS-MIB', 'HUAWEI-RRPP-MIB', 'HUAWEI-VBST-MIB', 'HUAWEI-MFLP-MIB', 'HUAWEI-SEP-MIB',
-                   'HUAWEI-QINQ-MIB', 'HUAWEI-GARP-APP-MIB', 'HUAWEI-SWITCH-L2MAM-EXT-MIB', 'HUAWEI-XQoS-MIB',
-                   'HUAWEI-HGMP-MIB', 'HUAWEI-UNIMNG-MIB', 'HUAWEI-MFF-MIB', 'HUAWEI-ISOLATE-MIB')),
-    ('routing', ('BGP4-MIB', 'HUAWEI-BGP-VPN-MIB', 'OSPF-MIB', 'OSPF-TRAP-MIB', 'HUAWEI-OSPFV2-MIB', 'HUAWEI-OSPFV3-MIB',
-                 'ISIS-MIB', 'RIPv2-MIB', 'HUAWEI-RIPV2-EXT-MIB', 'HUAWEI-RM-EXT-MIB', 'HUAWEI-BFD-MIB',
+                   'HUAWEI-QINQ-MIB', 'HUAWEI-GARP-APP-MIB', 'HUAWEI-SWITCH-L2MAM-EXT-MIB', 'HUAWEI-XQoS-MIB', 'HUAWEI-XQOS-MIB',
+                   'HUAWEI-HGMP-MIB', 'HUAWEI-UNIMNG-MIB', 'HUAWEI-MFF-MIB', 'HUAWEI-ISOLATE-MIB', 'HUAWEI-L2MULTICAST-MIB')),
+    ('routing', ('BGP4-MIB', 'HUAWEI-BGP-VPN-MIB', 'OSPF-MIB', 'OSPF-TRAP-MIB', 'HUAWEI-OSPFV2-MIB', 'HUAWEI-OSPFV3-MIB', 'OSPFv3-MIB',
+                 'ISIS-MIB', 'ISIS-RFC-MIB', 'HUAWEI-ISIS-CONF-MIB', 'RIPv2-MIB', 'HUAWEI-RIPV2-EXT-MIB', 'HUAWEI-RM-EXT-MIB', 'HUAWEI-BFD-MIB',
                  'HUAWEI-BFD-CONFIG-TRAP-MIB', 'VRRP-MIB', 'VRRPV3-MIB', 'HUAWEI-VRRP-EXT-MIB', 'HUAWEI-MPLS-EXTEND-MIB',
                  'HUAWEI-MPLSLDP-MIB', 'HUAWEI-MPLSLSR-EXT-MIB', 'HUAWEI-MPLSOAM-MIB', 'HUAWEI-LSP-PING-TRACE-TRAP-MIB',
                  'HUAWEI-L2VPN-MIB', 'HUAWEI-VPLS-EXT-MIB', 'HUAWEI-VPLS-TNL-MIB', 'HUAWEI-PWE3-MIB', 'HUAWEI-PWE3-TNL-MIB',
-                 'HUAWEI-KOMPELLA-MIB', 'HUAWEI-CCC-MIB', 'HUAWEI-TUNNEL-TE-MIB', 'HUAWEI-RSVPTE-MIB', 'HUAWEI-VXLAN-MIB',
-                 'HUAWEI-EVPN-MIB', 'HUAWEI-IPV6-MIB', 'IPV6-MIB', 'IP-MIB', 'IP-FORWARD-MIB', 'HUAWEI-GTSM-MIB',
+                 'HUAWEI-KOMPELLA-MIB', 'HUAWEI-CCC-MIB', 'HUAWEI-TUNNEL-TE-MIB', 'HUAWEI-TUNNEL-MIB', 'HUAWEI-RSVPTE-MIB', 'HUAWEI-VXLAN-MIB',
+                 'HUAWEI-EVPN-MIB', 'HUAWEI-IPV6-MIB', 'IPV6-MIB', 'IPv6-ICMP-MIB', 'IPv6-TCP-MIB', 'IPv6-UDP-MIB',
+                 'IP-MIB', 'IP-FORWARD-MIB', 'HUAWEI-NAT-EXT-MIB', 'HUAWEI-GTSM-MIB',
                  'HUAWEI-MSDP-MIB', 'MSDP-MIB', 'HUAWEI-VPN-DIAGNOSTICS-MIB', 'HUAWEI-MULTICAST-MIB',
                  'HUAWEI-IPMCAST-MIB', 'IPMCAST-MIB', 'HUAWEI-MGMD-STD-MIB', 'MGMD-STD-MIB', 'HUAWEI-PIM-STD-MIB',
                  'HUAWEI-PIM-BSR-MIB', 'PIM-STD-MIB', 'PIM-BSR-MIB', 'MPLS-FTN-STD-MIB', 'MPLS-L3VPN-STD-MIB',
                  'MPLS-LDP-GENERIC-STD-MIB', 'MPLS-LDP-STD-MIB', 'MPLS-LSR-STD-MIB', 'MPLS-TE-STD-MIB',
                  'HUAWEI-L2VC-STATISTIC-MIB')),
-    ('security', ('HUAWEI-AAA-MIB', 'HUAWEI-ACL-MIB', 'HUAWEI-SECURITY-MIB', 'HUAWEI-SECURITY-PKI-MIB', 'HUAWEI-SECURITY-IPSEC-MIB',
+    ('security', ('HUAWEI-AAA-MIB', 'HUAWEI-ACL-MIB', 'HUAWEI-AD-MIB', 'HUAWEI-LDAP-MIB', 'HUAWEI-LINE-MIB',
+                  'HUAWEI-SECURITY-MIB', 'HUAWEI-SECURITY-PKI-MIB', 'HUAWEI-SECURITY-IPSEC-MIB',
                   'HUAWEI-DHCP-SNOOPING-MIB', 'HUAWEI-DHCPS-MIB', 'HUAWEI-DHCPR-MIB', 'HUAWEI-MAC-AUTHEN-MIB', 'HUAWEI-PORTAL-MIB',
                   'HUAWEI-HWTACACS-MIB', 'HUAWEI-BRAS-RADIUS-MIB', 'HUAWEI-BRAS-SRVCFG-EAP-MIB', 'HUAWEI-BRAS-SRVCFG-STATICUSER-MIB',
-                  'HUAWEI-USA-MIB', 'HUAWEI-USC-MIB', 'SAVI-MIB', 'HUAWEI-WLAN-WIDS-SERVICE-MIB', 'HUAWEI-ETHARP-MIB',
-                  'HUAWEI-TCP-MIB', 'HUAWEI-DAD-MIB', 'HUAWEI-DIE-MIB', 'HUAWEI-MACSEC-MIB')),
+                  'HUAWEI-USA-MIB', 'HUAWEI-USC-MIB', 'SAVI-MIB', 'HUAWEI-WLAN-WIDS-SERVICE-MIB', 'HUAWEI-WLAN-SAC-MIB',
+                  'HUAWEI-ETHARP-MIB', 'HUAWEI-TCP-MIB', 'HUAWEI-DAD-MIB', 'HUAWEI-DIE-MIB', 'HUAWEI-MACSEC-MIB')),
     ('snmp', ('SNMPv2-MIB', 'SNMP-FRAMEWORK-MIB', 'SNMP-MPD-MIB', 'SNMP-NOTIFICATION-MIB', 'SNMP-TARGET-MIB',
               'SNMP-USER-BASED-SM-MIB', 'SNMP-VIEW-BASED-ACM-MIB', 'HUAWEI-SNMP-EXT-MIB', 'HUAWEI-ALARM-MIB',
               'HUAWEI-ALARM-RELIABILITY-MIB', 'NOTIFICATION-LOG-MIB', 'RMON-MIB', 'RMON2-MIB')),
-    ('ssh', ('HUAWEI-SSH-MIB', 'HUAWEI-HTTP-MIB', 'HUAWEI-TFTPC-MIB')),
+    ('ssh', ('HUAWEI-SSH-MIB', 'HUAWEI-HTTP-MIB', 'HUAWEI-TFTPC-MIB', 'HUAWEI-FTP-MIB')),
     ('hardware', ('HUAWEI-ENTITY-TRAP-MIB', 'HUAWEI-ENTITY-EXTENT-MIB', 'ENTITY-MIB', 'HUAWEI-BASE-TRAP-MIB',
                   'HUAWEI-ENERGYMNGT-MIB', 'HUAWEI-DC-TRAP-MIB', 'HUAWEI-DEVICE-MIB')),
     ('configuration', ('HUAWEI-CONFIG-MAN-MIB', 'HUAWEI-EASY-OPERATION-MIB', 'HUAWEI-DATASYNC-MIB', 'HUAWEI-AUTODIAGNOSE-MIB')),
-    ('system', ('HUAWEI-TELEMETRY-MIB', 'HUAWEI-SYS-MAN-MIB', 'HUAWEI-SYS-RES-TRAP-MIB', 'HUAWEI-FWD-RES-TRAP-MIB')),
+    ('system', ('HUAWEI-TELEMETRY-MIB', 'HUAWEI-SYS-MAN-MIB', 'HUAWEI-SYS-RES-TRAP-MIB', 'HUAWEI-FWD-RES-TRAP-MIB',
+                'HUAWEI-TASK-MIB', 'HUAWEI-VP-MIB', 'HUAWEI-WLAN-AP-MIB', 'HUAWEI-WLAN-AP-UPDATE-MIB',
+                'HUAWEI-WLAN-AP-RADIO-MIB', 'HUAWEI-WLAN-VAP-MIB', 'HUAWEI-WLAN-STATION-MIB', 'HUAWEI-WLAN-AP-SERVICE-MIB')),
 ]
 GENERIC_TRAP_FACILITY = {
     '1.3.6.1.6.3.1.1.5.1': 'system', '1.3.6.1.6.3.1.1.5.2': 'system',
@@ -150,11 +175,11 @@ OFFICIAL_MODULE_FACILITY_MAP = {
     'ifnet': 'interface', 'ifpdt': 'interface', 'l2bptnl': 'interface', 'l2if': 'interface',
     'l2ifppi': 'interface', 'l2v': 'interface', 'l3ad': 'interface', 'l3vpn': 'interface',
     'lacp': 'interface', 'lldp': 'interface', 'mid_l2bptnl': 'interface', 'nvo3': 'interface',
-    'poe': 'interface', 'ru': 'interface', 'rumng': 'interface', 'ruup': 'interface',
+    'oam': 'interface', 'poe': 'interface', 'ru': 'interface', 'rumng': 'interface', 'ruup': 'interface',
     'tnlm': 'interface', 'tplmng': 'interface', 'trunk': 'interface', 'tunn_ps': 'interface',
     'tunnel': 'interface', 'uni-topomng': 'interface', 'vtrunk': 'interface', 'y1731adp': 'interface',
     # switching
-    'adpvxlan': 'switching', 'arp': 'switching', 'arplink': 'switching', 'erps': 'switching',
+    'adp_mstp': 'switching', 'adpvxlan': 'switching', 'arp': 'switching', 'arplink': 'switching', 'erps': 'switching',
     'hgmp': 'switching', 'lbdt': 'switching', 'loopdetect': 'switching', 'mac': 'switching',
     'mad': 'switching', 'mdns': 'switching', 'mstp': 'switching', 'mstp_adp': 'switching',
     'rrpp': 'switching', 'sep': 'switching', 'smlk': 'switching', 'svxlan': 'switching',
@@ -164,31 +189,35 @@ OFFICIAL_MODULE_FACILITY_MAP = {
     '6over4': 'routing', 'ada_bfd': 'routing', 'adpipv4': 'routing', 'bfd': 'routing',
     'bgp': 'routing', 'cspf': 'routing', 'fibspt': 'routing', 'gre': 'routing',
     'igmp': 'routing', 'ip': 'routing', 'ipca': 'routing', 'ipfpm': 'routing',
-    'iplrn': 'routing', 'ipv4-ipv6': 'routing', 'ipv6': 'routing', 'ipv6fibagent': 'routing',
-    'ipv6pp': 'routing', 'ipv6tcp': 'routing', 'isis': 'routing', 'l3mb': 'routing',
+    'iplpm': 'routing', 'iplrn': 'routing', 'ipv4-ipv6': 'routing', 'ipv6': 'routing', 'ipv6fibagent': 'routing',
+    'ipv6pp': 'routing', 'ipv6tcp': 'routing', 'isis': 'routing', 'isis-std': 'routing', 'l3mb': 'routing',
     'ldp': 'routing', 'lspm': 'routing', 'lspv': 'routing', 'mcast': 'routing',
     'mcmd': 'routing', 'mfib': 'routing', 'mgmd': 'routing', 'mld': 'routing',
-    'mpls': 'routing', 'mrm': 'routing', 'msdp': 'routing', 'nd': 'routing',
+    'mpls': 'routing', 'mrm': 'routing', 'msdp': 'routing', 'nat': 'routing', 'nd': 'routing',
     'ospf': 'routing', 'ospfv3': 'routing', 'pim': 'routing', 'pim-std': 'routing',
     'rip': 'routing', 'ripng': 'routing', 'rm': 'routing', 'rsvp': 'routing',
     'tcp6': 'routing', 'vpnbase': 'routing', 'vrrp': 'routing',
     # security
-    'aaa': 'security', 'acl6': 'security', 'acle': 'security', 'am': 'security',
-    'cm': 'security', 'cmd': 'security', 'defd': 'security', 'dhcp': 'security',
-    'dot1x': 'security', 'dsa': 'security', 'ecml': 'security', 'haca': 'security',
-    'ike': 'security', 'ipsec': 'security', 'ipsec-vpn': 'security', 'keychain': 'security',
+    'aaa': 'security', 'acl': 'security', 'acl6': 'security', 'acle': 'security', 'am': 'security',
+    'av': 'security', 'cm': 'security', 'cmd': 'security', 'defd': 'security', 'dhcp': 'security',
+    'dnssnp': 'security', 'dot1x': 'security', 'dsa': 'security', 'ecml': 'security', 'haca': 'security',
+    'ike': 'security', 'ips': 'security', 'ipsec': 'security', 'ipsec-vpn': 'security', 'keychain': 'security',
     'line': 'security', 'nac': 'security', 'nd_raguard': 'security', 'pki': 'security',
     'portal': 'security', 'rds': 'security', 'rsa': 'security', 'sa': 'security',
-    'sacl': 'security', 'sece': 'security', 'security': 'security', 'station': 'security',
-    'tac': 'security', 'usa': 'security',
+    'sacadp': 'security', 'sacl': 'security', 'sece': 'security', 'security': 'security',
+    'ssla': 'security', 'station': 'security', 'tac': 'security', 'tacacs': 'security',
+    'url': 'security', 'usa': 'security',
     # ssh
-    'ftps': 'ssh', 'http': 'ssh', 'http2c': 'ssh', 'ssh': 'ssh',
+    'ftps': 'ssh', 'http': 'ssh', 'http2c': 'ssh', 'netconf': 'ssh', 'ssh': 'ssh',
     'tftp': 'ssh', 'vty': 'ssh', 'web': 'ssh', 'web_writefile_log': 'ssh',
     'webm': 'ssh', 'webmng': 'ssh', 'webs': 'ssh',
     # snmp
-    'bulkstat': 'snmp', 'rmon': 'snmp', 'snmp': 'snmp', 'tad': 'snmp',
-    # system (FutureMatrix 新增模块显式归口)
-    'cloudmng': 'system', 'devm': 'system', 'sysmng': 'system',
+    'bulkstat': 'snmp', 'fms': 'snmp', 'rmon': 'snmp', 'snmp': 'snmp', 'tad': 'snmp',
+    # system (FutureMatrix / AC&AP / S1720 新增模块显式归口)
+    'cloudmng': 'system', 'cmpm': 'system', 'dev': 'system', 'devm': 'system',
+    'envmon': 'system', 'fmar': 'system', 'infocenter': 'system', 'mon': 'system',
+    'reg_center': 'system', 'smart_upgrade': 'system', 'ssmpadp': 'system', 'ssp_adp': 'system',
+    'sysmng': 'system', 'time': 'system', 'ucc': 'system', 'wcwp': 'system', 'wsrv': 'system',
 }
 
 
@@ -290,28 +319,32 @@ def iter_blocks(docx: Path):
                     el.clear()
 
 
-def detect_docx_type(docx: Path) -> str:
+def detect_docx_types(docx: Path) -> list[str]:
+    found: set[str] = set()
     with zipfile.ZipFile(docx) as zf:
         doc_info = validate_zip_safety(zf, docx)
         with zf.open(doc_info) as raw_stream:
             safe_stream = BoundedSafeXMLStream(raw_stream, MAX_DOCX_XML_BYTES, f'{docx.name}:detect')
-            checked = 0
             for _, el in ET.iterparse(safe_stream, events=('end',)):
                 if el.tag == W + 'p':
                     ol = para_outline_level(el)
                     text = para_text(el)
                     el.clear()
-                    if ol in ('0', '1') and text:
-                        if '日志参考' in text:
-                            return 'logs'
-                        if '告警处理' in text:
-                            return 'alarms'
-                        if 'MIB参考' in text or MIB_HEADING_RE.match(text):
-                            return 'mib'
-                        checked += 1
-                        if checked >= 20:
-                            break
-    raise ValueError(f'无法识别文档类型: {docx.name}')
+                    if not text or ol not in ('0', '1'):
+                        continue
+                    if '日志参考' in text:
+                        found.add('logs')
+                    elif '告警处理' in text:
+                        found.add('alarms')
+                    elif 'MIB参考' in text or MIB_HEADING_RE.match(text):
+                        found.add('mib')
+    if not found:
+        raise ValueError(f'无法识别文档类型: {docx.name}')
+    return [t for t in ('mib', 'alarms', 'logs') if t in found]
+
+
+def detect_docx_type(docx: Path) -> str:
+    return detect_docx_types(docx)[0]
 
 
 def oid_key(oid: str) -> tuple[int, ...]:
@@ -338,14 +371,21 @@ def classify_level(name: str) -> tuple[str, bool]:
     return 'warning', False
 
 
+FACILITY_MIB_UPPER_RULES = [
+    (facility, {m.upper() for m in mibs})
+    for facility, mibs in FACILITY_MIB_RULES
+]
+
+
 def classify_facility(oid: str, name: str, mib: str) -> str:
     if oid in GENERIC_TRAP_FACILITY:
         return GENERIC_TRAP_FACILITY[oid]
     for facility, pattern in FACILITY_NAME_RULES:
         if pattern.search(name):
             return facility
-    for facility, mibs in FACILITY_MIB_RULES:
-        if mib in mibs:
+    mib_upper = mib.strip().upper()
+    for facility, mibs in FACILITY_MIB_UPPER_RULES:
+        if mib_upper in mibs:
             return facility
     return 'system'
 
@@ -408,6 +448,56 @@ def merge_causes(paragraphs: list[str]) -> list[str]:
     return out
 
 
+NODE_ONLY_ACCESS_VALUES = {'read-only', 'read-write', 'read-create', 'write-only'}
+
+
+def is_node_table_mislabelled_as_trap(header: list[str], data_rows: list[list[str]]) -> bool:
+    for cells in data_rows:
+        if len(cells) < 4 or not OID_RE.match(cells[0].strip()):
+            continue
+        if SMI_TYPE_PREFIX_RE.match(cells[2].strip()):
+            return True
+        if cells[3].strip().lower() in NODE_ONLY_ACCESS_VALUES:
+            return True
+        return False
+    return len(header) >= 4 and header[3] in ('最大访问权限', '访问权限', 'Max Access', 'Access')
+
+
+def resolve_node_columns(header: list[str]) -> tuple[int | None, int | None, int | None]:
+    access_col: int | None = None
+    meaning_col: int | None = None
+    impl_col: int | None = None
+    for idx, col in enumerate(header):
+        if idx < 3:
+            continue
+        if col in ('最大访问权限', '访问权限', 'Max Access', 'Access') and access_col is None:
+            access_col = idx
+        elif col in ('含义', 'Description') and meaning_col is None:
+            meaning_col = idx
+        elif (col in ('实现规格', 'Implemented Specifications') or col.startswith('实现')) and impl_col is None:
+            impl_col = idx
+    return access_col, meaning_col, impl_col
+
+
+def resolve_trap_columns(header: list[str]) -> tuple[int, int | None]:
+    meaning_col = 3
+    impl_col: int | None = None
+    fallback_access_impl: int | None = None
+    for idx, col in enumerate(header):
+        if idx < 3:
+            continue
+        if col in ('含义', 'Description'):
+            meaning_col = idx
+        elif col in ('实现规格', 'Implemented Specifications') or col.startswith('实现'):
+            if impl_col is None:
+                impl_col = idx
+        elif idx >= 4 and col in ('最大访问权限', '访问权限') and fallback_access_impl is None:
+            fallback_access_impl = idx
+    if impl_col is None:
+        impl_col = fallback_access_impl
+    return meaning_col, impl_col
+
+
 def parse_mib_docx(
     docx: Path,
     mib_catalog: dict[str, dict],
@@ -436,16 +526,23 @@ def parse_mib_docx(
         if header_idx < 0:
             continue
         header = [c.strip() for c in rows[header_idx]]
-        if header[2] in TRAP_VAR_HEADERS and header[3] != '最大访问权限':
-            for cells in rows[header_idx + 1:]:
+        data_rows = rows[header_idx + 1:]
+        is_trap_hdr = header[2] in TRAP_VAR_HEADERS
+        is_node_hdr = header[2] in NODE_TYPE_HEADERS
+
+        if is_trap_hdr and not is_node_table_mislabelled_as_trap(header, data_rows):
+            meaning_col, impl_col = resolve_trap_columns(header)
+            for cells in data_rows:
                 if len(cells) < 4 or not OID_RE.match(cells[0].strip()):
                     continue
                 oid = cells[0].strip()
                 name = re.sub(r'\s+', '', cells[1])
                 if not name:
                     continue
-                meaning = cells[3].strip()
-                impl_spec = cells[4].strip() if len(cells) >= 5 else ''
+                meaning = cells[meaning_col].strip() if len(cells) > meaning_col else ''
+                impl_spec = cells[impl_col].strip() if impl_col is not None and len(cells) > impl_col else ''
+                if impl_spec.lower() in MIB_STATUS_VALUES:
+                    impl_spec = ''
                 trap_defs.setdefault(oid, {
                     'name': name,
                     'mib': cur_mib,
@@ -465,8 +562,9 @@ def parse_mib_docx(
                     }
                 elif len(impl_spec) > len(existing['impl_spec']):
                     existing['impl_spec'] = impl_spec
-        elif header[2] == NODE_TYPE_HEADER:
-            for cells in rows[header_idx + 1:]:
+        elif is_node_hdr or is_trap_hdr:
+            access_col, meaning_col, impl_col = resolve_node_columns(header)
+            for cells in data_rows:
                 if len(cells) < 4 or not OID_RE.match(cells[0].strip()):
                     continue
                 oid = cells[0].strip()
@@ -474,16 +572,30 @@ def parse_mib_docx(
                 if not name:
                     continue
                 dtype = cells[2].strip()
-                access = cells[3].strip()
-                meaning = cells[4].strip() if len(cells) >= 5 else ''
-                impl_spec = cells[5].strip() if len(cells) >= 6 else ''
-                raw_nodes.setdefault(oid, {
-                    'name': name,
-                    'mib': cur_mib,
-                    'enum': parse_enum(dtype),
-                    'access': access.lower(),
-                    'dtype': dtype,
-                })
+                access = cells[access_col].strip() if access_col is not None and len(cells) > access_col else ''
+                meaning = cells[meaning_col].strip() if meaning_col is not None and len(cells) > meaning_col else ''
+                impl_spec = cells[impl_col].strip() if impl_col is not None and len(cells) > impl_col else ''
+                if access_col is None and meaning.lower() in SNMP_ACCESS_VALUES:
+                    access = meaning
+                    meaning = impl_spec
+                    impl_spec = cells[impl_col + 1].strip() if impl_col is not None and len(cells) > impl_col + 1 else ''
+                if impl_spec.lower() in SNMP_ACCESS_VALUES:
+                    if not access:
+                        access = impl_spec
+                    impl_spec = ''
+                elif impl_spec.lower() in MIB_STATUS_VALUES:
+                    impl_spec = ''
+                enum_map = parse_enum(dtype)
+                if oid not in raw_nodes:
+                    raw_nodes[oid] = {
+                        'name': name,
+                        'mib': cur_mib,
+                        'enum': enum_map,
+                        'access': access.lower(),
+                        'dtype': dtype,
+                    }
+                elif enum_map and not raw_nodes[oid].get('enum'):
+                    raw_nodes[oid]['enum'] = enum_map
                 name_to_oid.setdefault(name, oid)
                 existing = mib_catalog.get(oid)
                 if existing is None or existing['data_type'] == 'NOTIFICATION-TYPE':
@@ -497,6 +609,8 @@ def parse_mib_docx(
                         'impl_spec': impl_spec,
                     }
                 else:
+                    if not existing['access'] and access:
+                        existing['access'] = access
                     if len(meaning) > len(existing['meaning']):
                         existing['meaning'] = meaning
                     if len(impl_spec) > len(existing['impl_spec']):
@@ -507,7 +621,7 @@ def parse_alarm_docx(docx: Path) -> tuple[list[dict], set[str]]:
     entries: list[dict] = []
     seen_keys: set[tuple[str, str]] = set()
     alarm_modules: set[str] = set()
-    started = False
+    in_alarm_chapter = False
     cur: dict | None = None
     cur_sec = ''
 
@@ -515,18 +629,24 @@ def parse_alarm_docx(docx: Path) -> tuple[list[dict], set[str]]:
         nonlocal cur
         if cur is None:
             return
-        key = (cur['oid'], cur['sub_id'])
+        entry = finalize_alarm_entry(cur)
+        cur = None
+        if not OID_RE.match(entry['oid']):
+            return
+        alarm_modules.add(entry['module'].lower())
+        key = (entry['oid'], entry['sub_id'])
         if key not in seen_keys:
             seen_keys.add(key)
-            entries.append(finalize_alarm_entry(cur))
-        cur = None
+            entries.append(entry)
 
     for kind, ol, payload in iter_blocks(docx):
         if kind == 'p':
             if ol == '0':
-                started = True
+                flush()
+                cur_sec = ''
+                in_alarm_chapter = ('告警处理' in payload)
                 continue
-            if not started:
+            if not in_alarm_chapter:
                 continue
             if ol == '1':
                 flush()
@@ -537,24 +657,34 @@ def parse_alarm_docx(docx: Path) -> tuple[list[dict], set[str]]:
                 cur_sec = ''
                 m = ALARM_HEADING_RE.match(payload)
                 if m:
-                    mod = m.group(1)
-                    alarm_modules.add(mod.lower())
                     cur = {
                         'oid': m.group(2),
-                        'module': mod,
+                        'module': m.group(1),
                         'alarm_name': m.group(3),
                         'sub_id': m.group(4) or '',
                         'sections': {},
                         'tables': {},
                     }
+                else:
+                    m2 = LOG_HEADING_RE.match(payload)
+                    if m2:
+                        cur = {
+                            'oid': '',
+                            'module': m2.group(1),
+                            'alarm_name': m2.group(3),
+                            'sub_id': '',
+                            'sections': {},
+                            'tables': {},
+                        }
                 continue
             if cur is None:
                 continue
-            if ol == '3':
-                cur_sec = payload.strip()
+            stripped = payload.strip()
+            if ol == '3' or (ol is None and stripped in ALARM_SECTION_TITLES):
+                cur_sec = stripped
                 continue
             if cur_sec:
-                cur['sections'].setdefault(cur_sec, []).append(payload.strip())
+                cur['sections'].setdefault(cur_sec, []).append(stripped)
         else:
             if cur is not None and cur_sec:
                 cur['tables'].setdefault(cur_sec, []).append(payload)
@@ -570,18 +700,23 @@ def finalize_alarm_entry(raw: dict) -> dict:
     expl_paras = sections.get('告警解释', [])
     trap_template = ''
     meaning_parts = expl_paras
-    if expl_paras and ('OID [oid]' in expl_paras[0] or re.match(r'^[A-Za-z0-9_-]+/\d+/', expl_paras[0])):
+    if expl_paras and ('oid [oid]' in expl_paras[0].lower() or re.match(r'^[A-Za-z0-9_-]+/\d+/', expl_paras[0])):
         trap_template = expl_paras[0]
         meaning_parts = expl_paras[1:]
     meaning = '\n'.join(meaning_parts).strip() or trap_template
 
-    alarm_id = raw['oid']
+    oid = raw['oid']
+    alarm_id = oid
     severity = ''
     alarm_type = ''
     attr_tables = tables.get('告警属性', []) or tables.get('告警属性表', [])
     if attr_tables and len(attr_tables[0]) >= 2 and len(attr_tables[0][1]) >= 3:
         row = attr_tables[0][1]
-        alarm_id = row[0].strip() or raw['oid']
+        cand_id = row[0].strip()
+        if cand_id:
+            alarm_id = cand_id
+        if not oid and OID_RE.match(cand_id):
+            oid = cand_id
         severity = row[1].strip()
         alarm_type = row[2].strip()
 
@@ -593,12 +728,12 @@ def finalize_alarm_entry(raw: dict) -> dict:
                 params.append({'name': row[0].strip(), 'meaning': row[1].strip()})
 
     impact = '\n'.join(sections.get('对系统的影响', []) or sections.get('对系统影响', [])).strip()
-    causes = merge_causes(sections.get('可能原因', []))
+    causes = merge_causes(sections.get('可能原因', []) or sections.get('可能的原因', []))
     procedures = [p for p in sections.get('处理步骤', []) if p]
     reference = '\n'.join(sections.get('参考信息', [])).strip()
 
     return {
-        'oid': raw['oid'],
+        'oid': oid,
         'module': raw['module'],
         'alarm_name': raw['alarm_name'],
         'sub_id': raw['sub_id'],
@@ -619,7 +754,7 @@ def parse_log_docx(docx: Path) -> tuple[list[dict], set[str]]:
     logs: list[dict] = []
     seen: set[tuple[str, str, int]] = set()
     log_modules: set[str] = set()
-    started = False
+    in_log_chapter = False
     cur: dict | None = None
     cur_sec = ''
 
@@ -636,9 +771,11 @@ def parse_log_docx(docx: Path) -> tuple[list[dict], set[str]]:
     for kind, ol, payload in iter_blocks(docx):
         if kind == 'p':
             if ol == '0':
-                started = True
+                flush()
+                cur_sec = ''
+                in_log_chapter = ('日志参考' in payload)
                 continue
-            if not started:
+            if not in_log_chapter:
                 continue
             if ol == '1':
                 flush()
@@ -665,11 +802,12 @@ def parse_log_docx(docx: Path) -> tuple[list[dict], set[str]]:
                     continue
             if cur is None:
                 continue
-            if ol in ('3', '4'):
-                cur_sec = payload.strip()
+            stripped = payload.strip()
+            if ol in ('3', '4') or (ol is None and stripped in LOG_SECTION_TITLES):
+                cur_sec = stripped
                 continue
             if cur_sec:
-                cur['sections'].setdefault(cur_sec, []).append(payload.strip())
+                cur['sections'].setdefault(cur_sec, []).append(stripped)
         else:
             if cur is not None and cur_sec:
                 cur['tables'].setdefault(cur_sec, []).append(payload)
@@ -694,7 +832,7 @@ def finalize_log_entry(raw: dict) -> dict:
         'template': '\n'.join(sections.get('日志信息', [])).strip(),
         'meaning': '\n'.join(sections.get('日志含义', [])).strip(),
         'parameters': params,
-        'causes': merge_causes(sections.get('可能原因', [])),
+        'causes': merge_causes(sections.get('可能原因', []) or sections.get('可能的原因', [])),
         'procedures': [p for p in sections.get('处理步骤', []) if p],
     }
 
@@ -828,7 +966,17 @@ def build_alarms_kb(parsed_alarms: list[dict], legacy_traps: dict[str, dict]) ->
         primary = dict(items[0])
         variants_raw = [it for it in items if it['sub_id']]
         if variants_raw:
-            variants_raw.sort(key=lambda x: (0, int(x['sub_id'])) if x['sub_id'].isdigit() else (1, x['sub_id']))
+            def sub_id_sort_key(item: dict) -> tuple[int, int, str]:
+                sub = item['sub_id']
+                if sub.isdigit():
+                    return (0, int(sub), '')
+                if '-' in sub:
+                    head = sub.split('-', 1)[0]
+                    if head.isdigit():
+                        return (0, int(head), sub)
+                return (1, 0, sub)
+
+            variants_raw.sort(key=sub_id_sort_key)
             variant_total += len(variants_raw)
             primary['variants'] = [
                 {
@@ -850,7 +998,7 @@ def build_alarms_kb(parsed_alarms: list[dict], legacy_traps: dict[str, dict]) ->
 
     kb = {
         'schema_version': 1,
-        'source': 'Huawei V200R024C00 + FutureMatrix V200R025C00 Alarm Reference + huawei-alarms-v600-supplement.json',
+        'source': 'Huawei V200R024C00 + FutureMatrix V200R025C00 + WLAN AC/AP V200R022C00 + S1720/S2700/S5700/S6720 V200R011C10 Alarm Reference + huawei-alarms-v600-supplement.json',
         'module_count': len(modules),
         'alarm_count': len(alarms_out),
         'alarms': alarms_out,
@@ -949,28 +1097,38 @@ def write_vrp_modules_go(path: Path, modules: set[str]) -> None:
         pass
 
 
+def docx_priority(path: Path) -> tuple[int, str]:
+    lower = path.name.lower()
+    if 's300' in lower and 'futurematrix' not in lower:
+        return (0, path.name)
+    if 'futurematrix' in lower:
+        return (1, path.name)
+    if '无线接入控制器' in path.name:
+        return (2, path.name)
+    if 's1720' in lower:
+        return (3, path.name)
+    return (4, path.name)
+
+
 def resolve_inputs(docx_dir: Path, single_docx: Path | None = None) -> dict[str, list[Path]]:
     if single_docx is not None:
         if not single_docx.is_file():
             raise FileNotFoundError(f'docx 文件不存在: {single_docx}')
         if single_docx.suffix.lower() != '.docx':
             raise ValueError(f'非 .docx 文件: {single_docx}')
-        dtype = detect_docx_type(single_docx)
-        if dtype != 'mib':
-            raise ValueError(f'--docx 仅支持 MIB 参考文档，检测到文档类型为 {dtype}: {single_docx}')
+        dtypes = detect_docx_types(single_docx)
+        if 'mib' not in dtypes:
+            raise ValueError(f'--docx 仅支持 MIB 参考文档，检测到文档类型为 {dtypes}: {single_docx}')
         return {'mib': [single_docx], 'alarms': [], 'logs': []}
     if not docx_dir.is_dir():
         raise FileNotFoundError(f'docx 目录不存在: {docx_dir}')
     grouped: dict[str, list[Path]] = {'mib': [], 'alarms': [], 'logs': []}
-    # 确保 HUAWEI V200R024C00 基线先解析，再无损并列合入 FutureMatrix V200R025C00
-    for p in sorted(
-        docx_dir.glob('*.docx'),
-        key=lambda item: (1 if 'futurematrix' in item.name.lower() else 0, item.name),
-    ):
+    # 确保 HUAWEI V200R024C00 与 FutureMatrix V200R025C00 基线先解析，再合入 AC/AP V200R022C00 与 S1720 V200R011C10
+    for p in sorted(docx_dir.glob('*.docx'), key=docx_priority):
         if p.name.startswith('~$') or not p.is_file():
             continue
-        dtype = detect_docx_type(p)
-        grouped[dtype].append(p)
+        for dtype in detect_docx_types(p):
+            grouped[dtype].append(p)
     return grouped
 
 
@@ -1133,7 +1291,7 @@ def main(argv: list[str] | None = None) -> int:
             source_parts.append(args.supplement.name)
         source_desc = ' + '.join(source_parts)
     else:
-        source_desc = 'Huawei V200R024C00 + FutureMatrix V200R025C00 + huawei-alarms-v600-supplement.json'
+        source_desc = 'Huawei V200R024C00 + FutureMatrix V200R025C00 + WLAN AC/AP V200R022C00 + S1720/S2700/S5700/S6720 V200R011C10 + huawei-alarms-v600-supplement.json'
 
     if args.only_alarms:
         if not args.dry_run:
@@ -1168,7 +1326,7 @@ def main(argv: list[str] | None = None) -> int:
     mib_modules = {n['mib'] for n in mib_list if n['mib']}
     mib_kb = {
         'schema_version': 1,
-        'source': 'Huawei V200R024C00 + FutureMatrix V200R025C00 MIB Reference',
+        'source': 'Huawei V200R024C00 + FutureMatrix V200R025C00 + WLAN AC/AP V200R022C00 + S1720/S2700/S5700/S6720 V200R011C10 MIB Reference',
         'module_count': len(mib_modules),
         'node_count': len(mib_list),
         'nodes': mib_list,
@@ -1179,7 +1337,7 @@ def main(argv: list[str] | None = None) -> int:
     sorted_logs = sorted(parsed_logs, key=lambda x: (x['module'], x['mnemonic'], x['severity']))
     logs_kb = {
         'schema_version': 1,
-        'source': 'Huawei V200R024C00 + FutureMatrix V200R025C00 Log Reference',
+        'source': 'Huawei V200R024C00 + FutureMatrix V200R025C00 + WLAN AC/AP V200R022C00 + S1720/S2700/S5700/S6720 V200R011C10 Log Reference',
         'module_count': len(log_modules),
         'log_count': len(sorted_logs),
         'logs': sorted_logs,
