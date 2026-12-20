@@ -70,7 +70,7 @@ describe('AuditLogs', () => {
 
     const capabilities = mockUseSettingsTabCapabilities.mock.calls[0][1]
     expect(capabilities.headerLayout).toBe('inline')
-    expect(capabilities.toolbar.layout).toBe('end')
+    expect(capabilities.toolbar.layout).toBe('split')
     expect(capabilities.primaryActions[0].label).toBe('导出日志')
     expect(capabilities.secondaryActions[0].label).toBe('刷新')
   })

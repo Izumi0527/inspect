@@ -83,7 +83,7 @@ describe('RoleManagement', () => {
 
     const capabilities = mockUseSettingsTabCapabilities.mock.calls[0][1]
     expect(capabilities.headerLayout).toBe('inline')
-    expect(capabilities.toolbar.layout).toBe('end')
+    expect(capabilities.toolbar.layout).toBe('split')
     expect(capabilities.primaryActions[0].label).toBe('新建角色')
     expect(capabilities.secondaryActions[0].label).toBe('刷新')
   })

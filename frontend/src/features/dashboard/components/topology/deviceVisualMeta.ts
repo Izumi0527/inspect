@@ -17,11 +17,23 @@ import {
 
 import { getDeviceTypeLabel } from '@/utils/deviceTypes'
 import type { NetworkOverviewItem, TopologyLLDPStatus, TopologyNodeStatus } from '../../types'
+import { resolveSwitchPortProfile, type SwitchPortProfile } from '../../utils/switchModelSpec'
 import type { NetworkRole } from '../../utils/topologyRoles'
 import {
   AccessSwitchIcon,
   AggregationSwitchIcon,
   CoreSwitchIcon,
+  FIREWALL_ICON_SPEC,
+  Firewall2DIcon,
+  SWITCH_ICON_SPECS,
+  Switch8E2FIcon,
+  Switch8E4FIcon,
+  Switch24E4FIcon,
+  Switch48E4FIcon,
+  Switch24F4FIcon,
+  Switch48F4FIcon,
+  WIRELESS_CONTROLLER_ICON_SPEC,
+  WirelessController2DIcon,
 } from './TopologyDeviceIcons'
 
 // 网络概览卡片与拓扑图共用的图标、配色与文案元数据。
@@ -41,6 +53,14 @@ export const iconMap = {
   CoreSwitch: CoreSwitchIcon,
   AggregationSwitch: AggregationSwitchIcon,
   AccessSwitch: AccessSwitchIcon,
+  Switch8E2F: Switch8E2FIcon,
+  Switch8E4F: Switch8E4FIcon,
+  Switch24E4F: Switch24E4FIcon,
+  Switch48E4F: Switch48E4FIcon,
+  Switch24F4F: Switch24F4FIcon,
+  Switch48F4F: Switch48F4FIcon,
+  Firewall2D: Firewall2DIcon,
+  WirelessController2D: WirelessController2DIcon,
 } satisfies Record<string, IconType | React.ComponentType<React.SVGProps<SVGSVGElement>>>
 
 export type DeviceIconName = keyof typeof iconMap
@@ -146,6 +166,62 @@ export const deviceVisualMetaMap: Record<DeviceIconName, DeviceVisualMeta> = {
     titleHoverClassName: 'group-hover:text-teal-600 dark:group-hover:text-teal-400',
     strokeClassName: 'stroke-teal-500/70',
   },
+  Switch8E2F: {
+    icon: 'Switch8E2F',
+    surfaceClassName: 'bg-teal-50 dark:bg-teal-950/30',
+    iconClassName: 'text-teal-600 dark:text-teal-400',
+    titleHoverClassName: 'group-hover:text-teal-600 dark:group-hover:text-teal-400',
+    strokeClassName: 'stroke-teal-500/70',
+  },
+  Switch8E4F: {
+    icon: 'Switch8E4F',
+    surfaceClassName: 'bg-teal-50 dark:bg-teal-950/30',
+    iconClassName: 'text-teal-600 dark:text-teal-400',
+    titleHoverClassName: 'group-hover:text-teal-600 dark:group-hover:text-teal-400',
+    strokeClassName: 'stroke-teal-500/70',
+  },
+  Switch24E4F: {
+    icon: 'Switch24E4F',
+    surfaceClassName: 'bg-teal-50 dark:bg-teal-950/30',
+    iconClassName: 'text-teal-600 dark:text-teal-400',
+    titleHoverClassName: 'group-hover:text-teal-600 dark:group-hover:text-teal-400',
+    strokeClassName: 'stroke-teal-500/70',
+  },
+  Switch48E4F: {
+    icon: 'Switch48E4F',
+    surfaceClassName: 'bg-teal-50 dark:bg-teal-950/30',
+    iconClassName: 'text-teal-600 dark:text-teal-400',
+    titleHoverClassName: 'group-hover:text-teal-600 dark:group-hover:text-teal-400',
+    strokeClassName: 'stroke-teal-500/70',
+  },
+  Switch24F4F: {
+    icon: 'Switch24F4F',
+    surfaceClassName: 'bg-sky-50 dark:bg-sky-950/30',
+    iconClassName: 'text-sky-600 dark:text-sky-400',
+    titleHoverClassName: 'group-hover:text-sky-600 dark:group-hover:text-sky-400',
+    strokeClassName: 'stroke-sky-500/70',
+  },
+  Switch48F4F: {
+    icon: 'Switch48F4F',
+    surfaceClassName: 'bg-sky-50 dark:bg-sky-950/30',
+    iconClassName: 'text-sky-600 dark:text-sky-400',
+    titleHoverClassName: 'group-hover:text-sky-600 dark:group-hover:text-sky-400',
+    strokeClassName: 'stroke-sky-500/70',
+  },
+  Firewall2D: {
+    icon: 'Firewall2D',
+    surfaceClassName: 'bg-red-50 dark:bg-red-950/30',
+    iconClassName: 'text-red-600 dark:text-red-400',
+    titleHoverClassName: 'group-hover:text-red-600 dark:group-hover:text-red-400',
+    strokeClassName: 'stroke-red-500/60',
+  },
+  WirelessController2D: {
+    icon: 'WirelessController2D',
+    surfaceClassName: 'bg-cyan-50 dark:bg-cyan-950/30',
+    iconClassName: 'text-cyan-600 dark:text-cyan-400',
+    titleHoverClassName: 'group-hover:text-cyan-600 dark:group-hover:text-cyan-400',
+    strokeClassName: 'stroke-cyan-500/60',
+  },
 }
 
 // 设备类型（台账 device_type / SNMP 识别值）→ 中文文案，全前端共用一份映射
@@ -155,12 +231,32 @@ export interface TopologyNodeVisualMeta extends DeviceVisualMeta {
   iconBackdropClassName: string
   subtitle: string
   strokeWidth: number
+  iconWidth?: number
+  iconHeight?: number
 }
+
+const SWITCH_PROFILE_ICON_NAME: Record<SwitchPortProfile, DeviceIconName> = {
+  '8e-2f': 'Switch8E2F',
+  '8e-4f': 'Switch8E4F',
+  '24e-4f': 'Switch24E4F',
+  '48e-4f': 'Switch48E4F',
+  '24f-4f': 'Switch24F4F',
+  '48f-4f': 'Switch48F4F',
+}
+
+const DEFAULT_SWITCH_SPEC = SWITCH_ICON_SPECS['24e-4f']
 
 const SWITCH_ROLE_VISUAL: Partial<Record<NetworkRole, TopologyNodeVisualMeta>> = {
   core: { ...deviceVisualMetaMap.CoreSwitch, iconBackdropClassName: 'fill-indigo-500/10 dark:fill-indigo-400/15', subtitle: '核心交换机', strokeWidth: 2 },
   aggregation: { ...deviceVisualMetaMap.AggregationSwitch, iconBackdropClassName: 'fill-blue-500/10 dark:fill-blue-400/15', subtitle: '汇聚交换机', strokeWidth: 1.75 },
-  access: { ...deviceVisualMetaMap.AccessSwitch, iconBackdropClassName: 'fill-teal-500/10 dark:fill-teal-400/15', subtitle: '接入交换机', strokeWidth: 1.5 },
+  access: {
+    ...deviceVisualMetaMap.AccessSwitch,
+    iconBackdropClassName: 'fill-teal-500/10 dark:fill-teal-400/15',
+    subtitle: '接入交换机',
+    strokeWidth: 1.5,
+    iconWidth: DEFAULT_SWITCH_SPEC.iconWidth,
+    iconHeight: DEFAULT_SWITCH_SPEC.iconHeight,
+  },
 }
 
 const ICON_BACKDROP: Partial<Record<DeviceIconName, string>> = {
@@ -170,10 +266,54 @@ const ICON_BACKDROP: Partial<Record<DeviceIconName, string>> = {
   Server: 'fill-green-500/10 dark:fill-green-400/15',
 }
 
-export const getTopologyNodeVisualMeta = (deviceType: string, role?: NetworkRole): TopologyNodeVisualMeta => {
-  if (deviceType.trim().toLowerCase() === 'switch') {
-    if (role && SWITCH_ROLE_VISUAL[role]) return SWITCH_ROLE_VISUAL[role]!
-    return { ...deviceVisualMetaMap.Network, icon: 'AccessSwitch', iconBackdropClassName: 'fill-sky-500/10 dark:fill-sky-400/15', subtitle: '交换机', strokeWidth: 1.5 }
+export const getTopologyNodeVisualMeta = (
+  deviceType: string,
+  role?: NetworkRole,
+  model?: string,
+  vendor?: string,
+): TopologyNodeVisualMeta => {
+  const normalizedType = deviceType.trim().toLowerCase()
+  if (normalizedType === 'switch') {
+    if (role === 'core') return SWITCH_ROLE_VISUAL.core!
+    const fallback: TopologyNodeVisualMeta =
+      (role && SWITCH_ROLE_VISUAL[role]) || {
+        ...deviceVisualMetaMap.Network,
+        icon: 'AccessSwitch',
+        iconBackdropClassName: 'fill-sky-500/10 dark:fill-sky-400/15',
+        subtitle: '交换机',
+        strokeWidth: 1.5,
+        iconWidth: DEFAULT_SWITCH_SPEC.iconWidth,
+        iconHeight: DEFAULT_SWITCH_SPEC.iconHeight,
+      }
+    const profile = resolveSwitchPortProfile(model, vendor)
+    if (!profile) return fallback
+    const spec = SWITCH_ICON_SPECS[profile]
+    return { ...fallback, icon: SWITCH_PROFILE_ICON_NAME[profile], iconWidth: spec.iconWidth, iconHeight: spec.iconHeight }
+  }
+  if (normalizedType === 'firewall') {
+    return {
+      ...deviceVisualMetaMap.Firewall2D,
+      iconBackdropClassName: ICON_BACKDROP.Shield ?? 'fill-red-500/10 dark:fill-red-400/15',
+      subtitle: getDeviceTypeLabel(deviceType),
+      strokeWidth: 1.5,
+      iconWidth: FIREWALL_ICON_SPEC.iconWidth,
+      iconHeight: FIREWALL_ICON_SPEC.iconHeight,
+    }
+  }
+  if (
+    normalizedType === 'ap' ||
+    normalizedType === 'wireless_ap' ||
+    normalizedType === 'ac' ||
+    normalizedType === 'wireless_controller'
+  ) {
+    return {
+      ...deviceVisualMetaMap.WirelessController2D,
+      iconBackdropClassName: ICON_BACKDROP.Wifi ?? 'fill-cyan-500/10 dark:fill-cyan-400/15',
+      subtitle: getDeviceTypeLabel(deviceType),
+      strokeWidth: 1.5,
+      iconWidth: WIRELESS_CONTROLLER_ICON_SPEC.iconWidth,
+      iconHeight: WIRELESS_CONTROLLER_ICON_SPEC.iconHeight,
+    }
   }
   const base = getDeviceVisualMetaByType(deviceType)
   return { ...base, iconBackdropClassName: ICON_BACKDROP[base.icon] ?? 'fill-muted/60 dark:fill-muted/40', subtitle: getDeviceTypeLabel(deviceType), strokeWidth: 1.5 }

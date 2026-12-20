@@ -42,12 +42,19 @@ type roleSeed struct {
 func main() {
 	username := flag.String("username", "admin", "要初始化的用户名（默认：admin）")
 	password := flag.String("password", "", "管理员初始口令（必填；亦可用环境变量 INSPECT_SEED_PASSWORD）")
-	forcePasswordChange := flag.Bool("force-password-change", true, "首次登录是否强制改密（默认 true）")
+	forcePasswordChange := flag.Bool("force-password-change", true, "首次登录是否强制改密（未显式指定时：生产默认 true，DEBUG=true 开发环境默认 false）")
 	email := flag.String("email", "admin@admin.com", "要初始化的邮箱（默认：admin@admin.com）")
 	role := flag.String("role", "superadmin", "要初始化的角色（superadmin 会映射为 admin）")
 	fullName := flag.String("full-name", "系统管理员", "用户显示名（可选）")
 	skipMigrate := flag.Bool("skip-migrate", false, "跳过数据库迁移（不推荐）")
 	flag.Parse()
+
+	forcePasswordChangeExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "force-password-change" {
+			forcePasswordChangeExplicit = true
+		}
+	})
 
 	resolvedPassword, err := resolveSeedPassword(*password, os.Getenv("INSPECT_SEED_PASSWORD"))
 	if err != nil {
@@ -60,6 +67,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "加载配置失败: %v\n", err)
 		os.Exit(1)
 	}
+
+	effectiveForcePasswordChange := resolveForcePasswordChange(
+		*forcePasswordChange,
+		forcePasswordChangeExplicit,
+		cfg.Debug,
+	)
 
 	log, err := logger.New(cfg)
 	if err != nil {
@@ -110,10 +123,16 @@ func main() {
 		Email:               *email,
 		FullName:            *fullName,
 		Role:                normalizedRole,
-		ForcePasswordChange: *forcePasswordChange,
+		ForcePasswordChange: effectiveForcePasswordChange,
 	})
 	if err != nil {
 		log.Error("初始化管理员用户失败", zap.Error(err))
+		os.Exit(1)
+	}
+
+	devPasswordExpirySeeded, err := ensureDevSecuritySettings(ctx, database, cfg.Debug)
+	if err != nil {
+		log.Error("初始化开发环境安全策略默认值失败", zap.Error(err))
 		os.Exit(1)
 	}
 
@@ -122,6 +141,8 @@ func main() {
 		zap.String("email", userResult.Email),
 		zap.String("role", userResult.Role),
 		zap.String("action", userResult.Action),
+		zap.Bool("force_password_change", effectiveForcePasswordChange),
+		zap.Bool("dev_password_expiry_seeded", devPasswordExpirySeeded),
 	)
 }
 

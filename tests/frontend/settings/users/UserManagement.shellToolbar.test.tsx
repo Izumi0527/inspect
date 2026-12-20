@@ -85,7 +85,7 @@ describe('UserManagement 列表页壳层工具栏与统计迁移', () => {
     jest.clearAllMocks()
   })
 
-  it('统计卡与搜索/新增能力应由壳层渲染，子页不再直接渲染本地顶部区域', async () => {
+  it('不再渲染统计小卡片，搜索/新增能力继续由壳层工具栏渲染', async () => {
     const user = userEvent.setup()
 
     const ShellUi: React.FC = () => {
@@ -114,16 +114,15 @@ describe('UserManagement 列表页壳层工具栏与统计迁移', () => {
     const pageUi = within(screen.getByTestId('page-ui'))
     const shellUi = within(screen.getByTestId('shell-ui'))
 
-    expect(pageUi.queryByText('总用户数')).not.toBeInTheDocument()
-    expect(pageUi.queryByPlaceholderText('搜索用户名、邮箱...')).not.toBeInTheDocument()
-    expect(pageUi.queryByRole('button', { name: '添加用户' })).not.toBeInTheDocument()
-
     await waitFor(() => {
-      expect(shellUi.getByText('总用户数')).toBeInTheDocument()
+      expect(shellUi.getByRole('textbox', { name: '搜索用户' })).toBeInTheDocument()
+      expect(shellUi.getByRole('button', { name: '添加用户' })).toBeInTheDocument()
     })
 
-    expect(shellUi.getByRole('textbox', { name: '搜索用户' })).toBeInTheDocument()
-    expect(shellUi.getByRole('button', { name: '添加用户' })).toBeInTheDocument()
+    for (const label of ['总用户数', '活跃用户', '停用用户', '锁定用户']) {
+      expect(pageUi.queryByText(label)).not.toBeInTheDocument()
+      expect(shellUi.queryByText(label)).not.toBeInTheDocument()
+    }
 
     await user.type(shellUi.getByRole('textbox', { name: '搜索用户' }), 'alice{enter}')
     await waitFor(() => {

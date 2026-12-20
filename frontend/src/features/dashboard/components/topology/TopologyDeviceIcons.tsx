@@ -1,6 +1,106 @@
 import React from 'react'
 
+import type { SwitchPortProfile } from '../../utils/switchModelSpec'
+
 type DeviceSvgProps = React.SVGProps<SVGSVGElement>
+
+export interface SwitchIconMeta {
+  src: string
+  viewBoxWidth: number
+  viewBoxHeight: number
+  iconWidth: number
+  iconHeight: number
+  label: string
+}
+
+export const SWITCH_ICON_SPECS: Record<SwitchPortProfile, SwitchIconMeta> = {
+  '8e-2f': {
+    src: '/icons/topology/switch-8e-2f.png',
+    viewBoxWidth: 512,
+    viewBoxHeight: 234,
+    iconWidth: 80,
+    iconHeight: 37,
+    label: '8电2光',
+  },
+  '8e-4f': {
+    src: '/icons/topology/switch-8e-4f.png',
+    viewBoxWidth: 512,
+    viewBoxHeight: 234,
+    iconWidth: 80,
+    iconHeight: 37,
+    label: '8电4光',
+  },
+  '24e-4f': {
+    src: '/icons/topology/switch-24e-4f.png',
+    viewBoxWidth: 512,
+    viewBoxHeight: 208,
+    iconWidth: 88,
+    iconHeight: 36,
+    label: '24电4光',
+  },
+  '48e-4f': {
+    src: '/icons/topology/switch-48e-4f.png',
+    viewBoxWidth: 512,
+    viewBoxHeight: 208,
+    iconWidth: 88,
+    iconHeight: 36,
+    label: '48电4光',
+  },
+  '24f-4f': {
+    src: '/icons/topology/switch-24f-4f.png',
+    viewBoxWidth: 512,
+    viewBoxHeight: 234,
+    iconWidth: 88,
+    iconHeight: 40,
+    label: '24光4光',
+  },
+  '48f-4f': {
+    src: '/icons/topology/switch-48f-4f.png',
+    viewBoxWidth: 512,
+    viewBoxHeight: 234,
+    iconWidth: 88,
+    iconHeight: 40,
+    label: '48光4光',
+  },
+}
+
+export const FIREWALL_ICON_SPEC: SwitchIconMeta = {
+  src: '/icons/topology/firewall-2d.png',
+  viewBoxWidth: 512,
+  viewBoxHeight: 234,
+  iconWidth: 88,
+  iconHeight: 40,
+  label: '防火墙',
+}
+
+export const WIRELESS_CONTROLLER_ICON_SPEC: SwitchIconMeta = {
+  src: '/icons/topology/wireless-controller-2d.png',
+  viewBoxWidth: 512,
+  viewBoxHeight: 234,
+  iconWidth: 88,
+  iconHeight: 40,
+  label: '无线控制器',
+}
+
+const createTopologyImageIcon = (spec: SwitchIconMeta, name: string): React.FC<DeviceSvgProps> => {
+  const TopologyImageIcon: React.FC<DeviceSvgProps> = (props) => (
+    <svg viewBox={`0 0 ${spec.viewBoxWidth} ${spec.viewBoxHeight}`} fill="none" {...props}>
+      <image
+        href={spec.src}
+        x="0"
+        y="0"
+        width={spec.viewBoxWidth}
+        height={spec.viewBoxHeight}
+        preserveAspectRatio="xMidYMid meet"
+      />
+    </svg>
+  )
+  TopologyImageIcon.displayName = name
+  return TopologyImageIcon
+}
+
+const createSwitchImageIcon = (profile: SwitchPortProfile): React.FC<DeviceSvgProps> =>
+  createTopologyImageIcon(SWITCH_ICON_SPECS[profile], `SwitchIcon(${profile})`)
 
 /** 核心交换机：机箱底座 + 四向高速骨干交换核心矩阵 */
 export const CoreSwitchIcon: React.FC<DeviceSvgProps> = ({ strokeWidth = 2, ...props }) => (
@@ -45,27 +145,23 @@ export const AggregationSwitchIcon: React.FC<DeviceSvgProps> = ({ strokeWidth = 
   </svg>
 )
 
-/** 接入交换机：1U 多口交换机面板 + 6 格清晰网口阵列 + 双向转发符号 */
-export const AccessSwitchIcon: React.FC<DeviceSvgProps> = ({ strokeWidth = 1.5, ...props }) => (
-  <svg
-    viewBox="0 0 36 36"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth={strokeWidth}
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    {...props}
-  >
-    <path d="M11 7h14M22.5 4.8L25 7l-2.5 2.2" />
-    <path d="M25 11.5H11M13.5 9.3L11 11.5l2.5 2.2" />
-    <rect x="4" y="16" width="28" height="12" rx="2.5" fill="currentColor" fillOpacity="0.08" />
-    <rect x="7" y="19.5" width="2.8" height="4.5" rx="0.6" />
-    <rect x="11.2" y="19.5" width="2.8" height="4.5" rx="0.6" />
-    <rect x="15.4" y="19.5" width="2.8" height="4.5" rx="0.6" />
-    <rect x="19.6" y="19.5" width="2.8" height="4.5" rx="0.6" />
-    <rect x="23.8" y="19.5" width="2.8" height="4.5" rx="0.6" />
-    <rect x="28" y="19.5" width="2.2" height="4.5" rx="0.6" />
-  </svg>
+/** 2D 卡通交换机图标（按端口规格划分） */
+export const Switch8E2FIcon = createSwitchImageIcon('8e-2f')
+export const Switch8E4FIcon = createSwitchImageIcon('8e-4f')
+export const Switch24E4FIcon = createSwitchImageIcon('24e-4f')
+export const Switch48E4FIcon = createSwitchImageIcon('48e-4f')
+export const Switch24F4FIcon = createSwitchImageIcon('24f-4f')
+export const Switch48F4FIcon = createSwitchImageIcon('48f-4f')
+
+// 向后兼容默认接入交换机别名
+export const ACCESS_SWITCH_ICON_SRC = SWITCH_ICON_SPECS['24e-4f'].src
+export const AccessSwitchIcon = Switch24E4FIcon
+
+/** 通用防火墙与无线控制器 2D 卡通图标 */
+export const Firewall2DIcon = createTopologyImageIcon(FIREWALL_ICON_SPEC, 'Firewall2DIcon')
+export const WirelessController2DIcon = createTopologyImageIcon(
+  WIRELESS_CONTROLLER_ICON_SPEC,
+  'WirelessController2DIcon',
 )
 
 /** 路由器：经典圆盘四向交叉箭头 */

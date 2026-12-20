@@ -177,6 +177,7 @@ const DEVICE_TYPE_ALIASES: Record<string, DeviceType> = {
   ap: 'wireless_ap',
   无线ap: 'wireless_ap',
   无线接入点: 'wireless_ap',
+  无线控制器: 'wireless_ap',
 }
 
 const VENDOR_ALIASES: Record<string, DeviceVendor> = {

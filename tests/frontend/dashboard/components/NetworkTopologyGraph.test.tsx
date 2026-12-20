@@ -161,10 +161,10 @@ describe('NetworkTopologyGraph', () => {
     expect(straight?.getAttribute('data-curved')).toBe('false')
   })
 
-  it('画布左侧标出层级名，节点按角色分行', () => {
-    render(<NetworkTopologyGraph topology={labTopology} />)
-    const tierLabels = screen.getAllByTestId('topology-tier-label').map((el) => el.textContent)
-    expect(tierLabels).toEqual(['汇聚', '接入'])
+  it('画布不展示左侧层级名与层级虚线，但节点仍按角色分层', () => {
+    const { container } = render(<NetworkTopologyGraph topology={labTopology} />)
+    expect(screen.queryByTestId('topology-tier-label')).not.toBeInTheDocument()
+    expect(container.querySelectorAll('line[stroke-dasharray]')).toHaveLength(0)
 
     const y = (name: string) => parseTranslate(screen.getByRole('button', { name: `设备节点 ${name}` }).getAttribute('transform')).y
     expect(y('16F汇聚交换机')).toBeLessThan(y('16F接入交换机2'))
@@ -236,8 +236,12 @@ describe('NetworkTopologyGraph', () => {
     expect(screen.queryByRole('button', { name: '保存布局' })).not.toBeInTheDocument()
   })
 
-  it('有编辑权限时拖动节点改变位置，保存按钮变为可用并提交全部坐标', async () => {
+  it('有编辑权限时拖动节点改变位置，保存按钮变为可用并提交全部坐标，每次保存后展示「已保存」', async () => {
     render(<NetworkTopologyGraph topology={threeNodeTopology} canEditLayout />)
+    expect(screen.queryByText(/拖动空白处平移/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/布局保存于/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('topology-saved-indicator')).not.toBeInTheDocument()
+
     const save = screen.getByRole('button', { name: '保存布局' })
     expect(save).toBeDisabled()
 
@@ -263,6 +267,16 @@ describe('NetworkTopologyGraph', () => {
     expect(core.y).toBeCloseTo(after.y)
     expect(mockToastSuccess).toHaveBeenCalled()
     await waitFor(() => expect(save).toBeDisabled())
+    expect(screen.getByTestId('topology-saved-indicator')).toHaveTextContent('已保存')
+
+    // 再次产生改动时隐藏「已保存」，再次保存后重新显示
+    dragFrom(nodeEl, { x: 100, y: 100 }, { x: 140, y: 120 })
+    expect(screen.queryByTestId('topology-saved-indicator')).not.toBeInTheDocument()
+    await act(async () => {
+      fireEvent.click(save)
+    })
+    await waitFor(() => expect(mockSaveTopologyLayout).toHaveBeenCalledTimes(2))
+    expect(screen.getByTestId('topology-saved-indicator')).toHaveTextContent('已保存')
   })
 
   it('拖动一个节点之后，再点击另一个节点仍能正常选中', () => {
@@ -336,6 +350,7 @@ describe('NetworkTopologyGraph', () => {
 
     await waitFor(() => expect(mockToastError).toHaveBeenCalled())
     expect(save).toBeEnabled()
+    expect(screen.queryByTestId('topology-saved-indicator')).not.toBeInTheDocument()
   })
 
   it('已保存的布局优先于自动布局，自动布局按钮把节点放回并标记为未保存', () => {
@@ -348,6 +363,8 @@ describe('NetworkTopologyGraph', () => {
       },
     }
     render(<NetworkTopologyGraph topology={topology} canEditLayout />)
+    expect(screen.queryByText(/布局保存于/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('topology-saved-indicator')).not.toBeInTheDocument()
     const nodeEl = screen.getByRole('button', { name: /设备节点 core/ })
     expect(parseTranslate(nodeEl.getAttribute('transform'))).toEqual({ x: 500, y: 700 })
     expect(screen.getByRole('button', { name: '保存布局' })).toBeDisabled()
@@ -473,7 +490,7 @@ describe('NetworkTopologyGraph', () => {
     expect(nodesLayer.compareDocumentPosition(portsLayer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('核心 / 汇聚 / 接入交换机使用区分图标与副标题，并展示交换机层级图例', () => {
+  it('核心 / 汇聚 / 接入交换机使用区分图标与副标题，且不展示交换机层级图例', () => {
     const threeTierSwitches: NetworkTopology = {
       nodes: [
         node({ id: 1, name: '核心交换机-01' }),
@@ -503,11 +520,90 @@ describe('NetworkTopologyGraph', () => {
     expect(accNode).toHaveAttribute('data-role', 'access')
     expect(accNode).toHaveAttribute('data-icon', 'AccessSwitch')
     expect(accNode).toHaveTextContent('接入交换机')
+    expect(accNode.querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24e-4f.png')
 
-    const legend = screen.getByTestId('topology-role-legend')
-    expect(legend).toHaveTextContent('核心')
-    expect(legend).toHaveTextContent('汇聚')
-    expect(legend).toHaveTextContent('接入')
+    expect(screen.queryByTestId('topology-role-legend')).not.toBeInTheDocument()
+  })
+
+  it('接入与汇聚交换机按具体型号匹配 6 款 2D 卡通图标，核心保留 CoreSwitch，未命中按角色兜底', () => {
+    const modeledTopology: NetworkTopology = {
+      nodes: [
+        node({ id: 1, name: '核心交换机-01', model: 'S5735-S24T4XE-V2' }),
+        node({ id: 2, name: '汇聚全光-24', model: 'S5736-S24S4XC' }),
+        node({ id: 3, name: '汇聚全光-48', model: 'S6730-H48X6C' }),
+        node({ id: 4, name: '汇聚未识别', model: 'S6700' }),
+        node({ id: 5, name: '接入-8电2光', model: 'S5735-L8T2S-A' }),
+        node({ id: 6, name: '接入-8电4光', model: 'S5735-L8T4S-A1' }),
+        node({ id: 7, name: '接入-24电4光', model: 'S5735-S24T4XE-V2' }),
+        node({ id: 8, name: '接入-48电4光', model: 'S5735-S48T4X' }),
+        node({ id: 9, name: '接入未知型号', model: 'S5700' }),
+      ],
+      links: [
+        { id: '1-2', source: 1, target: 2, sourcePort: 'XGE0/0/1', targetPort: 'XGE0/0/1', bidirectional: true },
+        { id: '1-3', source: 1, target: 3, sourcePort: 'XGE0/0/2', targetPort: 'XGE0/0/1', bidirectional: true },
+        { id: '1-4', source: 1, target: 4, sourcePort: 'XGE0/0/3', targetPort: 'XGE0/0/1', bidirectional: true },
+        { id: '2-5', source: 2, target: 5, sourcePort: 'GE0/0/1', targetPort: 'GE0/0/9', bidirectional: true },
+        { id: '2-6', source: 2, target: 6, sourcePort: 'GE0/0/2', targetPort: 'GE0/0/9', bidirectional: true },
+        { id: '3-7', source: 3, target: 7, sourcePort: 'GE0/0/1', targetPort: 'GE0/0/25', bidirectional: true },
+        { id: '3-8', source: 3, target: 8, sourcePort: 'GE0/0/2', targetPort: 'GE0/0/49', bidirectional: true },
+        { id: '4-9', source: 4, target: 9, sourcePort: 'GE0/0/1', targetPort: 'GE0/0/25', bidirectional: true },
+      ],
+    }
+
+    render(<NetworkTopologyGraph topology={modeledTopology} />)
+
+    const getNode = (name: string) => screen.getByRole('button', { name: `设备节点 ${name}` })
+
+    // 核心交换机即使带盒式型号仍保持 CoreSwitch SVG
+    expect(getNode('核心交换机-01')).toHaveAttribute('data-icon', 'CoreSwitch')
+    expect(getNode('核心交换机-01').querySelector('image')).toBeNull()
+
+    // 汇聚交换机命中光口型号切换 2D 卡通图且保留汇聚副标题，未命中兜底 SVG
+    expect(getNode('汇聚全光-24')).toHaveAttribute('data-icon', 'Switch24F4F')
+    expect(getNode('汇聚全光-24').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24f-4f.png')
+    expect(getNode('汇聚全光-24')).toHaveTextContent('汇聚交换机')
+    expect(getNode('汇聚全光-48')).toHaveAttribute('data-icon', 'Switch48F4F')
+    expect(getNode('汇聚全光-48').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-48f-4f.png')
+    expect(getNode('汇聚未识别')).toHaveAttribute('data-icon', 'AggregationSwitch')
+    expect(getNode('汇聚未识别').querySelector('image')).toBeNull()
+
+    // 接入交换机按具体型号分别匹配 4 款电口图标，未命中兜底默认 24e-4f
+    expect(getNode('接入-8电2光').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-8e-2f.png')
+    expect(getNode('接入-8电4光').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-8e-4f.png')
+    expect(getNode('接入-24电4光').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24e-4f.png')
+    expect(getNode('接入-48电4光').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-48e-4f.png')
+    expect(getNode('接入未知型号').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24e-4f.png')
+  })
+
+  it('防火墙与无线控制器节点使用对应的 2D 卡通图标与中文副标题', () => {
+    const securityAndWirelessTopology: NetworkTopology = {
+      nodes: [
+        node({ id: 1, name: '出口防火墙', deviceType: 'firewall' }),
+        node({ id: 2, name: '无线控制器-01', deviceType: 'wireless_ap' }),
+        node({ id: 3, name: '无线控制器-02', deviceType: 'ap' }),
+      ],
+      links: [
+        { id: '1-2', source: 1, target: 2, sourcePort: 'GE0/0/1', targetPort: 'GE0/0/1', bidirectional: true },
+        { id: '1-3', source: 1, target: 3, sourcePort: 'GE0/0/2', targetPort: 'GE0/0/1', bidirectional: true },
+      ],
+    }
+
+    render(<NetworkTopologyGraph topology={securityAndWirelessTopology} />)
+
+    const fwNode = screen.getByRole('button', { name: '设备节点 出口防火墙' })
+    expect(fwNode).toHaveAttribute('data-icon', 'Firewall2D')
+    expect(fwNode.querySelector('image')).toHaveAttribute('href', '/icons/topology/firewall-2d.png')
+    expect(fwNode).toHaveTextContent('防火墙')
+
+    const acNode1 = screen.getByRole('button', { name: '设备节点 无线控制器-01' })
+    expect(acNode1).toHaveAttribute('data-icon', 'WirelessController2D')
+    expect(acNode1.querySelector('image')).toHaveAttribute('href', '/icons/topology/wireless-controller-2d.png')
+    expect(acNode1).toHaveTextContent('无线控制器')
+
+    const acNode2 = screen.getByRole('button', { name: '设备节点 无线控制器-02' })
+    expect(acNode2).toHaveAttribute('data-icon', 'WirelessController2D')
+    expect(acNode2.querySelector('image')).toHaveAttribute('href', '/icons/topology/wireless-controller-2d.png')
+    expect(acNode2).toHaveTextContent('无线控制器')
   })
 
   it('minimal 模式下隐藏冗余文字、图例、分层标签与默认端口胶囊，并去掉左侧留白使拓扑居中', () => {

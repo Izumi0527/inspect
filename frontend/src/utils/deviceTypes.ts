@@ -12,7 +12,7 @@ export type DeviceType = (typeof DEVICE_TYPES)[number]
 
 /**
  * 可巡检的设备类型，每个内置模板恰好对应其中一种。
- * 无线 AP 刻意不在其中：AP 多由 AC 统一管理，不单独巡检。
+ * 无线控制器（wireless_ap）暂不单独纳入内置巡检模板。
  */
 export const INSPECTABLE_DEVICE_TYPES = ['switch', 'router', 'firewall', 'server'] as const
 export type InspectableDeviceType = (typeof INSPECTABLE_DEVICE_TYPES)[number]
@@ -22,8 +22,8 @@ const DEVICE_TYPE_LABELS: Record<string, string> = {
   router: '路由器',
   firewall: '防火墙',
   server: '服务器',
-  ap: '无线AP',
-  wireless_ap: '无线AP',
+  ap: '无线控制器',
+  wireless_ap: '无线控制器',
 }
 
 export const normalizeDeviceType = (value: string | null | undefined): string =>

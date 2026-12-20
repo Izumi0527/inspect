@@ -86,6 +86,7 @@ describe('deviceImportCsv', () => {
       expect(device.device_type).toBe('wireless_ap')
       expect(device.vendor).toBe('huawei')
       expect(device.cli_protocol).toBe('ssh')
+      expect(buildImportDevice({ name: 'ac', ip: '10.0.0.8', device_type: '无线控制器' }).device_type).toBe('wireless_ap')
     })
 
     it('服务器类型支持 server / 服务器 / 主机 三种写法', () => {

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Pagination } from '@/components/atoms/pagination'
-import { Activity, FileText, ShieldCheck, Download, CheckCircle, XCircle, AlertCircle, RefreshCw } from 'lucide-react'
+import { FileText, Download, CheckCircle, XCircle, AlertCircle, RefreshCw } from 'lucide-react'
 import { EmptyState } from '../shared/EmptyState'
 import { AuditLogDetailDialog } from './AuditLogDetailDialog'
 import { AuditLogFilters } from './AuditLogFilters'
@@ -16,7 +16,6 @@ import { buildAuditDateRangeQuery } from './auditDateRange'
 import { formatDateTimeYMDHMS } from '@/utils/formatters'
 import { toast } from 'react-hot-toast'
 import type { AuditAction, AuditLog } from '../../types/audit.types'
-import type { SettingsStatCardDescriptor } from '@/features/settings/types/shell.types'
 import { useSettingsTabCapabilities } from '@/features/settings/hooks/useSettingsTabCapabilities'
 
 // 状态Badge
@@ -46,7 +45,6 @@ export function AuditLogs() {
     page,
     pageSize,
     queryParams,
-    stats,
     isLoading,
     error,
     refetch,
@@ -136,7 +134,7 @@ export function AuditLogs() {
 
   const toolbar = useMemo(
     () => ({
-      layout: 'end' as const,
+      layout: 'split' as const,
       search: {
         value: keyword,
         placeholder: '搜索日志...',
@@ -174,37 +172,8 @@ export function AuditLogs() {
     [isLoading, refetch]
   )
 
-  // Shell 统计卡
-  const statsDescriptors = useMemo((): SettingsStatCardDescriptor[] => {
-    if (!stats) return []
-    return [
-      {
-        key: 'total',
-        title: '总日志数',
-        value: stats.totalLogs.toLocaleString(),
-        icon: FileText,
-        iconClassName: 'text-blue-600 dark:text-blue-400',
-      },
-      {
-        key: 'today',
-        title: '今日日志',
-        value: stats.todayLogs.toLocaleString(),
-        icon: Activity,
-        iconClassName: 'text-green-600 dark:text-green-400',
-      },
-      {
-        key: 'rate',
-        title: '操作成功率',
-        value: `${Math.round(stats.successRate * 100)}%`,
-        icon: ShieldCheck,
-        iconClassName: 'text-amber-600 dark:text-amber-400',
-      },
-    ]
-  }, [stats])
-
   useSettingsTabCapabilities('audit', {
     headerLayout: 'inline',
-    stats: statsDescriptors,
     toolbar,
     primaryActions,
     secondaryActions,

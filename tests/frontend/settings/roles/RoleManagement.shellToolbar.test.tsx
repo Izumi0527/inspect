@@ -64,7 +64,7 @@ describe('RoleManagement 列表页壳层工具栏与统计迁移', () => {
     jest.clearAllMocks()
   })
 
-  it('统计卡与搜索/刷新/新建能力应由壳层渲染，子页不再直接渲染本地顶部区域', async () => {
+  it('不再渲染统计小卡片，搜索/刷新/新建能力继续由壳层工具栏渲染', async () => {
     const user = userEvent.setup()
 
     const ShellUi: React.FC = () => {
@@ -93,15 +93,15 @@ describe('RoleManagement 列表页壳层工具栏与统计迁移', () => {
     const pageUi = within(screen.getByTestId('page-ui'))
     const shellUi = within(screen.getByTestId('shell-ui'))
 
-    expect(pageUi.queryByText('角色总数')).not.toBeInTheDocument()
+    const searchBox = await shellUi.findByRole('textbox', { name: '搜索角色' })
     expect(pageUi.queryByPlaceholderText('搜索角色名称/显示名称/描述...')).not.toBeInTheDocument()
     expect(pageUi.queryByRole('button', { name: '新建角色' })).not.toBeInTheDocument()
 
-    await waitFor(() => {
-      expect(shellUi.getByText('角色总数')).toBeInTheDocument()
-    })
+    for (const label of ['角色总数', '内置角色', '自定义角色', '关联用户数']) {
+      expect(pageUi.queryByText(label)).not.toBeInTheDocument()
+      expect(shellUi.queryByText(label)).not.toBeInTheDocument()
+    }
 
-    const searchBox = shellUi.getByRole('textbox', { name: '搜索角色' })
     await user.type(searchBox, '管理')
     expect(searchBox).toHaveValue('管理')
 

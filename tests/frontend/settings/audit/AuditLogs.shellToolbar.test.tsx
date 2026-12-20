@@ -48,7 +48,7 @@ describe('AuditLogs 列表页壳层工具栏与统计迁移', () => {
     jest.clearAllMocks()
   })
 
-  it('统计卡与搜索/导出能力应由壳层渲染，子页不再直接渲染本地顶部区域', async () => {
+  it('不再渲染统计小卡片，搜索/刷新/导出能力继续由壳层工具栏渲染', async () => {
     const user = userEvent.setup()
 
     const ShellUi: React.FC = () => {
@@ -77,18 +77,18 @@ describe('AuditLogs 列表页壳层工具栏与统计迁移', () => {
     const pageUi = within(screen.getByTestId('page-ui'))
     const shellUi = within(screen.getByTestId('shell-ui'))
 
-    expect(pageUi.queryByText('总日志数')).not.toBeInTheDocument()
     expect(pageUi.queryByPlaceholderText('搜索日志...')).not.toBeInTheDocument()
     expect(pageUi.queryByRole('button', { name: '导出日志' })).not.toBeInTheDocument()
-
-    await waitFor(() => {
-      expect(shellUi.getByText('总日志数')).toBeInTheDocument()
-    })
 
     await waitFor(() => {
       expect(shellUi.getByRole('button', { name: '刷新' })).toBeInTheDocument()
       expect(shellUi.getByRole('button', { name: '导出日志' })).toBeInTheDocument()
     })
+
+    for (const label of ['总日志数', '今日日志', '操作成功率']) {
+      expect(pageUi.queryByText(label)).not.toBeInTheDocument()
+      expect(shellUi.queryByText(label)).not.toBeInTheDocument()
+    }
 
     await user.type(shellUi.getByRole('textbox', { name: '搜索审计日志' }), 'error{enter}')
     await waitFor(() => {

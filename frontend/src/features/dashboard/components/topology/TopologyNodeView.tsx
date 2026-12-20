@@ -23,6 +23,8 @@ interface TopologyNodeViewProps {
 }
 
 const ICON_SIZE = 32
+const ICON_BACKDROP_W = 48
+const ICON_BACKDROP_H = 38
 
 // 节点展示类型：SNMP 识别优先，缺失退回台账
 const displayTypeOf = (node: TopologyNode) => node.detectedType ?? node.deviceType
@@ -42,11 +44,18 @@ export const TopologyNodeView: React.FC<TopologyNodeViewProps> = ({
   onDragStart,
 }) => {
   const displayType = displayTypeOf(node)
-  const visualMeta = getTopologyNodeVisualMeta(displayType, role?.role)
+  const visualMeta = getTopologyNodeVisualMeta(displayType, role?.role, node.model, node.vendor)
   const statusMeta = getTopologyNodeStatusMeta(node.status)
   const Icon = iconMap[visualMeta.icon]
   const typeLabel = getDeviceTypeLabel(displayType)
   const roleLabel = role ? ROLE_LABELS[role.role] : ''
+  const iconWidth = visualMeta.iconWidth ?? ICON_SIZE
+  const iconHeight = visualMeta.iconHeight ?? ICON_SIZE
+  // 自定义图标（自带 iconWidth）直接作为节点主体：不画卡片描边与底板
+  const borderless = visualMeta.iconWidth !== undefined
+  const backdropY = minimal ? 13 : 10
+  const iconX = (NODE_W - iconWidth) / 2
+  const iconY = borderless ? (minimal ? 20 : 14) : backdropY + (ICON_BACKDROP_H - iconHeight) / 2
 
   return (
     <g
@@ -71,25 +80,28 @@ export const TopologyNodeView: React.FC<TopologyNodeViewProps> = ({
         width={NODE_W}
         height={NODE_H}
         rx={16}
-        strokeWidth={selected ? 3 : 1.5}
+        strokeWidth={borderless ? 0 : selected ? 3 : 1.5}
         className={cn(
-          'fill-card transition-all duration-300 group-hover:drop-shadow-lg',
-          selected ? 'stroke-blue-500' : visualMeta.strokeClassName
+          borderless
+            ? selected ? 'fill-blue-500/10 stroke-none' : 'fill-transparent stroke-none'
+            : cn('fill-card transition-all duration-300 group-hover:drop-shadow-lg', selected ? 'stroke-blue-500' : visualMeta.strokeClassName)
         )}
       />
-      <rect
-        x={24}
-        y={minimal ? 13 : 10}
-        width={48}
-        height={38}
-        rx={10}
-        className={visualMeta.iconBackdropClassName}
-      />
+      {!borderless && (
+        <rect
+          x={(NODE_W - ICON_BACKDROP_W) / 2}
+          y={backdropY}
+          width={ICON_BACKDROP_W}
+          height={ICON_BACKDROP_H}
+          rx={10}
+          className={visualMeta.iconBackdropClassName}
+        />
+      )}
       <Icon
-        x={(NODE_W - ICON_SIZE) / 2}
-        y={minimal ? 16 : 13}
-        width={ICON_SIZE}
-        height={ICON_SIZE}
+        x={iconX}
+        y={iconY}
+        width={iconWidth}
+        height={iconHeight}
         strokeWidth={visualMeta.strokeWidth}
         className={cn('transition-transform duration-300 group-hover:scale-110', visualMeta.iconClassName)}
         aria-hidden

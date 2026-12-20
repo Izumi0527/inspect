@@ -10,9 +10,6 @@ import { Pagination } from '@/components/atoms/pagination'
 import {
   Users,
   UserPlus,
-  UserCheck,
-  UserX,
-  LockKeyhole,
   Trash2,
   Lock,
   Unlock,
@@ -96,7 +93,6 @@ export function UserManagement() {
     deactivateUser,
     lockUser,
     unlockUser,
-    stats,
     error,
   } = useUserManagement()
 
@@ -168,7 +164,7 @@ export function UserManagement() {
 
   const toolbar = useMemo(
     () => ({
-      layout: 'end' as const,
+      layout: 'split' as const,
       search: {
         value: keyword,
         placeholder: '搜索用户名、邮箱...',
@@ -180,19 +176,8 @@ export function UserManagement() {
     [handleSearch, keyword]
   )
 
-  const statsDescriptors = useMemo(() => {
-    if (!stats) return []
-    return [
-      { key: 'total', title: '总用户数', value: stats.totalUsers, icon: Users, iconClassName: 'text-blue-600 dark:text-blue-400' },
-      { key: 'active', title: '活跃用户', value: stats.activeUsers, icon: UserCheck, iconClassName: 'text-green-600 dark:text-green-400' },
-      { key: 'inactive', title: '停用用户', value: stats.inactiveUsers, icon: UserX, iconClassName: 'text-amber-600 dark:text-amber-400' },
-      { key: 'locked', title: '锁定用户', value: stats.lockedUsers, icon: LockKeyhole, iconClassName: 'text-red-600 dark:text-red-400' },
-    ]
-  }, [stats])
-
   useSettingsTabCapabilities('users', {
     headerLayout: 'inline',
-    stats: canRead ? statsDescriptors : [],
     toolbar: canRead ? toolbar : undefined,
     primaryActions: canRead ? primaryActions : undefined,
   })

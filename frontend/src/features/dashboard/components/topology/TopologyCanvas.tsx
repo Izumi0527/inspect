@@ -4,7 +4,7 @@ import { Maximize2, Minus, Plus } from 'lucide-react'
 import { Button } from '@/components/atoms'
 import { cn } from '@/utils/cn'
 import type { NetworkTopology, TopologyLink, TopologyPoint, TopologyViewport } from '../../types'
-import { GAP_Y, NODE_H, NODE_W, type TopologyLayout } from '../../utils/topologyLayout'
+import { NODE_H, NODE_W, type TopologyLayout } from '../../utils/topologyLayout'
 import {
   computeLinkGeometry,
   shouldCurveLink,
@@ -35,8 +35,6 @@ const ZOOM_STEP = 1.25
 // 自动适应时不放大超过此倍数，几台设备的小拓扑不该被拉成巨型图标
 const FIT_MAX_ZOOM = 1.25
 const FIT_PADDING = 32
-// 层级标签画在自动布局的左侧，适应画布时要把它算进包围盒
-const TIER_LABEL_GUTTER = 88
 // 位移小于此值视为点击而不是拖动
 const DRAG_THRESHOLD = 3
 // jsdom 与首帧测不到尺寸时的兜底
@@ -99,9 +97,9 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     return new Map(topology.links.map((link) => [link.id, { source: next(link.source), target: next(link.target) }]))
   }, [topology.links])
 
-  // 包围盒：所有节点（标准模式额外保留左侧层级标签槽）
+  // 包围盒：所有节点
   const bounds = useMemo(() => {
-    let minX = minimal ? Infinity : -TIER_LABEL_GUTTER
+    let minX = Infinity
     let minY = Infinity
     let maxX = -Infinity
     let maxY = -Infinity
@@ -113,7 +111,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     }
     if (!Number.isFinite(minY)) return { minX: 0, minY: 0, width: 1, height: 1 }
     return { minX, minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) }
-  }, [positions, minimal])
+  }, [positions])
 
   const fitViewport = useMemo<TopologyViewport>(() => {
     const k = clampZoom(
@@ -307,32 +305,6 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           data-testid="topology-viewport"
           transform={`translate(${effective.x}, ${effective.y}) scale(${effective.k})`}
         >
-          {!minimal &&
-            autoLayout.tiers.map((band, index) => (
-              <g key={band.tier}>
-                {index > 0 && (
-                  <line
-                    x1={-TIER_LABEL_GUTTER}
-                    x2={autoLayout.width + 24}
-                    y1={band.y - GAP_Y / 2}
-                    y2={band.y - GAP_Y / 2}
-                    strokeDasharray="4 6"
-                    className="stroke-border"
-                  />
-                )}
-                <text
-                  data-testid="topology-tier-label"
-                  x={-16}
-                  y={band.y + NODE_H / 2}
-                  textAnchor="end"
-                  dominantBaseline="central"
-                  className="fill-muted-foreground text-[11px] font-medium"
-                >
-                  {band.label}
-                </text>
-              </g>
-            ))}
-
           <g data-testid="topology-links-layer">
             {linkGeometries.map(({ link, geometry }) => (
               <TopologyLinkPath

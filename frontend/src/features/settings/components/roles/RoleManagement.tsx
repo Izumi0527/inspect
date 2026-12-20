@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, KeyRound, MoreHorizontal, Pencil, Plus, Shield, ShieldCheck, ShieldPlus, Trash2, Users } from 'lucide-react'
+import { AlertCircle, KeyRound, MoreHorizontal, Pencil, Plus, Shield, Trash2 } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -90,7 +90,7 @@ export function RoleManagement() {
 
   const toolbar = useMemo(
     () => ({
-      layout: 'end' as const,
+      layout: 'split' as const,
       search: {
         value: keyword,
         placeholder: '搜索角色名称/显示名称/描述...',
@@ -126,22 +126,8 @@ export function RoleManagement() {
     [rolesQuery]
   )
 
-  const statsDescriptors = useMemo(() => {
-    if (!roles.length) return []
-    const builtInCount = roles.filter((r) => r.isBuiltIn).length
-    const customCount = roles.filter((r) => !r.isBuiltIn).length
-    const totalUsers = roles.reduce((sum, r) => sum + (r.userCount ?? 0), 0)
-    return [
-      { key: 'total', title: '角色总数', value: roles.length, icon: Shield, iconClassName: 'text-blue-600 dark:text-blue-400' },
-      { key: 'builtIn', title: '内置角色', value: builtInCount, icon: ShieldCheck, iconClassName: 'text-green-600 dark:text-green-400' },
-      { key: 'custom', title: '自定义角色', value: customCount, icon: ShieldPlus, iconClassName: 'text-amber-600 dark:text-amber-400' },
-      { key: 'users', title: '关联用户数', value: totalUsers, icon: Users, iconClassName: 'text-purple-600 dark:text-purple-400' },
-    ]
-  }, [roles])
-
   useSettingsTabCapabilities('roles', {
     headerLayout: 'inline',
-    stats: canRead ? statsDescriptors : [],
     toolbar: canRead ? toolbar : undefined,
     primaryActions: canRead ? primaryActions : undefined,
     secondaryActions: canRead ? secondaryActions : undefined,

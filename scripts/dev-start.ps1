@@ -62,6 +62,7 @@ param(
     [ValidateSet("database", "backend", "frontend", "all")]
     [string]$Services = "all",
     
+    [ValidateRange(0, 3600)]
     [int]$Wait = 10,
     
     [switch]$SkipHealthCheck,
@@ -96,6 +97,10 @@ if ([string]::IsNullOrWhiteSpace($Script:ScriptRoot)) {
 }
 . (Join-Path $Script:ScriptRoot 'lib\common.ps1')
 $Script:ProjectRoot = Resolve-ProjectRoot -ScriptRoot $Script:ScriptRoot
+$Script:PostgresContainerName = "inspect-postgres-dev"
+$Script:RedisContainerName = "inspect-redis-dev"
+$Script:DockerDaemonStartTimeoutSeconds = 90
+$Script:DockerDaemonPollIntervalSeconds = 2
 
 function Show-Help {
     Write-Host @"
@@ -445,11 +450,9 @@ NEXT_PUBLIC_ENV=development
 function Initialize-DatabaseEnvironment {
     Write-ColorOutput "`n🗄️ 设置数据库环境..." "Blue"
 
-    $dbManageScript = Join-Path $Script:ScriptRoot "db-manage.ps1"
-    Invoke-ChildScript -ScriptPath $dbManageScript -Arguments @("start", "-Service", "all") -Description "委托 db-manage.ps1 启动数据库服务" | Out-Null
+    Start-DatabaseServices
 
-    Write-ColorOutput "⏳ 等待数据库服务启动 (15 秒)..." "Yellow"
-    Start-Sleep -Seconds 15
+    $dbManageScript = Join-Path $Script:ScriptRoot "db-manage.ps1"
     Invoke-ChildScript -ScriptPath $dbManageScript -Arguments @("status", "-Service", "all") -Description "检查数据库服务状态" | Out-Null
 }
 
@@ -611,79 +614,304 @@ function Test-Prerequisites {
     }
 }
 
-# 检查数据库容器是否已运行
-function Test-DatabaseRunning {
+# 检查 Docker 引擎是否正在运行
+function Test-DockerDaemonRunning {
+    $prevErrorAction = $ErrorActionPreference
     try {
-        # 检查 PostgreSQL 容器
-        $pgContainer = docker ps --filter "name=inspect-postgres-dev" --format "{{.Names}}" 2>$null
-        $pgRunning = $pgContainer -eq "inspect-postgres-dev"
-        
-        # 检查 Redis 容器
-        $redisContainer = docker ps --filter "name=inspect-redis-dev" --format "{{.Names}}" 2>$null
-        $redisRunning = $redisContainer -eq "inspect-redis-dev"
-        
-        return @{
-            PostgreSQL = $pgRunning
-            Redis = $redisRunning
-            Both = $pgRunning -and $redisRunning
-        }
+        $ErrorActionPreference = "Continue"
+        $null = & docker info 2>$null
+        return ($LASTEXITCODE -eq 0)
     }
     catch {
-        return @{
-            PostgreSQL = $false
-            Redis = $false
-            Both = $false
-        }
+        return $false
+    }
+    finally {
+        $ErrorActionPreference = $prevErrorAction
     }
 }
 
-# 启动数据库服务
-function Start-DatabaseServices {
-    Write-ColorOutput "`n🗄️ 启动数据库服务..." "Blue"
-    
-    # 检查数据库是否已运行
-    $dbStatus = Test-DatabaseRunning
-    
-    if ($dbStatus.Both) {
-        Write-ColorOutput "✅ 数据库服务已在运行中，跳过启动" "Green"
-        Write-ColorOutput "  - PostgreSQL: inspect-postgres-dev" "Gray"
-        Write-ColorOutput "  - Redis: inspect-redis-dev" "Gray"
+# 解析本机 Docker Desktop 可执行文件路径
+function Resolve-DockerDesktopPath {
+    $candidates = @()
+
+    foreach ($baseDir in @($env:ProgramFiles, $env:ProgramW6432, ${env:ProgramFiles(x86)})) {
+        if (-not [string]::IsNullOrWhiteSpace($baseDir)) {
+            $candidates += (Join-Path $baseDir "Docker\Docker\Docker Desktop.exe")
+        }
+    }
+
+    $dockerCmd = Get-Command "docker" -ErrorAction SilentlyContinue
+    if ($dockerCmd -and $dockerCmd.CommandType -eq "Application" -and -not [string]::IsNullOrWhiteSpace($dockerCmd.Source)) {
+        $dir = Split-Path -Parent $dockerCmd.Source
+        for ($i = 0; $i -lt 2; $i++) {
+            if ([string]::IsNullOrWhiteSpace($dir)) { break }
+            $dir = Split-Path -Parent $dir
+        }
+        if (-not [string]::IsNullOrWhiteSpace($dir)) {
+            $candidates += (Join-Path $dir "Docker Desktop.exe")
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($env:LocalAppData)) {
+        $candidates += (Join-Path $env:LocalAppData "Docker\Docker Desktop.exe")
+    }
+
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            return $candidate
+        }
+    }
+    return $null
+}
+
+# 确保 Docker 引擎已启动；未运行时自动启动 Docker Desktop 并轮询等待就绪
+function Ensure-DockerDaemonRunning {
+    param(
+        [int]$TimeoutSeconds = $Script:DockerDaemonStartTimeoutSeconds
+    )
+
+    $TimeoutSeconds = [Math]::Max(0, $TimeoutSeconds)
+    if (Test-DockerDaemonRunning) {
         return
     }
-    
-    if ($dbStatus.PostgreSQL -or $dbStatus.Redis) {
-        Write-ColorOutput "⚠️ 部分数据库服务已运行:" "Yellow"
-        if ($dbStatus.PostgreSQL) {
-            Write-ColorOutput "  - PostgreSQL: 已运行" "Gray"
-        }
-        if ($dbStatus.Redis) {
-            Write-ColorOutput "  - Redis: 已运行" "Gray"
-        }
-        Write-ColorOutput "将启动缺失的服务..." "Yellow"
+
+    Write-ColorOutput "⚠️ 检测到 Docker 引擎未运行，尝试自动启动 Docker Desktop..." "Yellow"
+    $dockerDesktopPath = Resolve-DockerDesktopPath
+    if ([string]::IsNullOrWhiteSpace($dockerDesktopPath)) {
+        throw "Docker 引擎未运行且未找到 Docker Desktop.exe，请手动启动 Docker 后重试"
     }
-    
-    $dbManageScript = Join-Path $Script:ScriptRoot "db-manage.ps1"
-    Invoke-ChildScript -ScriptPath $dbManageScript -Arguments @("start", "-Service", "all") -Description "委托 db-manage.ps1 启动数据库容器" | Out-Null
-    
-    # 等待服务启动
-    if ($Wait -gt 0) {
-        Write-ColorOutput "⏳ 等待数据库服务启动 ($Wait 秒)..." "Yellow"
-        Start-Sleep -Seconds $Wait
+
+    $desktopProc = Get-Process -Name "Docker Desktop" -ErrorAction SilentlyContinue
+    if (-not $desktopProc) {
+        Write-ColorOutput "🚀 正在启动 Docker Desktop: $dockerDesktopPath" "Cyan"
+        Start-Process -FilePath $dockerDesktopPath | Out-Null
+    } else {
+        Write-ColorOutput "⏳ Docker Desktop 进程已存在，等待 Docker 引擎就绪..." "Yellow"
     }
-    
-    # 验证服务状态
+
+    $elapsed = 0
+    while ($elapsed -lt $TimeoutSeconds) {
+        Start-Sleep -Seconds $Script:DockerDaemonPollIntervalSeconds
+        $elapsed += $Script:DockerDaemonPollIntervalSeconds
+        if (Test-DockerDaemonRunning) {
+            Write-ColorOutput "✅ Docker 引擎已就绪" "Green"
+            return
+        }
+        if (($elapsed % 10) -eq 0) {
+            Write-ColorOutput "⏳ 等待 Docker 引擎就绪 ($elapsed/$TimeoutSeconds 秒)..." "Yellow"
+        }
+    }
+
+    throw "Docker 引擎启动超时（等待 $TimeoutSeconds 秒），请手动检查 Docker Desktop 状态后重试"
+}
+
+# 获取指定 Docker 容器的精确运行状态（running / paused / exited / created / missing / error）
+function Get-DockerContainerState {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ContainerName
+    )
+
+    $prevErrorAction = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $output = & docker inspect --format "{{.State.Status}}" $ContainerName 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            $firstLine = @($output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] -and -not [string]::IsNullOrWhiteSpace([string]$_) }) | Select-Object -First 1
+            if ($null -eq $firstLine) { return "missing" }
+            return ([string]$firstLine).Trim().ToLowerInvariant()
+        }
+        $errText = (@($output | ForEach-Object { [string]$_ }) -join " ")
+        if ([string]::IsNullOrWhiteSpace($errText) -or $errText -match "No such object|No such container|not found") {
+            return "missing"
+        }
+        return "error"
+    }
+    catch {
+        return "error"
+    }
+    finally {
+        $ErrorActionPreference = $prevErrorAction
+    }
+}
+
+# 快速探测 TCP 端口连通性（避免 Test-NetConnection 失败时阻塞）
+function Test-TcpPortOpen {
+    param(
+        [string]$HostName = "127.0.0.1",
+        [int]$Port,
+        [int]$TimeoutMs = 1000
+    )
+
+    if ($Port -le 0 -or $Port -gt 65535) {
+        return $false
+    }
+
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $asyncResult = $client.BeginConnect($HostName, $Port, $null, $null)
+        if (-not $asyncResult.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) {
+            return $false
+        }
+        $client.EndConnect($asyncResult)
+        return $client.Connected
+    }
+    catch {
+        return $false
+    }
+    finally {
+        $client.Close()
+    }
+}
+
+# 解析开发环境数据库使用的 Docker Compose 文件
+function Resolve-DatabaseComposeFile {
+    foreach ($fileName in @("docker-compose.dev.yml", "docker-compose.yml")) {
+        $fullPath = Join-Path $Script:ProjectRoot $fileName
+        if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
+            return $fullPath
+        }
+    }
+    throw "未找到 Docker Compose 配置文件 (docker-compose.dev.yml / docker-compose.yml)"
+}
+
+# 仅启动缺失或未运行的数据库容器（不触碰 backend / frontend）
+function Start-MissingDatabaseContainers {
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$DbStatus
+    )
+
+    $targets = @(
+        @{ Service = "postgres"; Container = $Script:PostgresContainerName; Running = $DbStatus.PostgreSQL; State = $DbStatus.PostgreSQLState },
+        @{ Service = "redis"; Container = $Script:RedisContainerName; Running = $DbStatus.Redis; State = $DbStatus.RedisState }
+    )
+
+    $composeServices = @()
+    foreach ($target in $targets) {
+        if ($target.Running) { continue }
+        if ($target.State -eq "error") {
+            throw "检测容器 $($target.Container) 状态失败，请检查 Docker 守护进程或权限状态"
+        }
+        if ($target.State -eq "paused") {
+            Write-ColorOutput "🔄 恢复已暂停的容器: $($target.Container)..." "Cyan"
+            & docker unpause $target.Container
+            if ($LASTEXITCODE -ne 0) {
+                throw "恢复容器 $($target.Container) 失败，退出代码: $LASTEXITCODE"
+            }
+            continue
+        }
+        $composeServices += $target.Service
+    }
+
+    if ($composeServices.Count -eq 0) {
+        return
+    }
+
+    $composeFile = Resolve-DatabaseComposeFile
+    $composeInfo = Get-DockerComposeCommand
+    if (-not $composeInfo.Available) {
+        throw "未找到 docker compose 或 docker-compose"
+    }
+
+    $composeArgs = @($composeInfo.PrefixArgs) + @("-f", $composeFile, "up", "-d") + $composeServices
+    Write-ColorOutput "🔄 正在启动数据库容器 ($($composeServices -join ', '))..." "Cyan"
+    & $composeInfo.Executable @composeArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "启动数据库容器失败，退出代码: $LASTEXITCODE"
+    }
+    Write-ColorOutput "✅ 数据库容器启动命令已执行" "Green"
+}
+
+# 轮询等待数据库容器及宿主机端口就绪
+function Wait-DatabaseServicesReady {
+    param(
+        [int]$TimeoutSeconds = 10
+    )
+
+    $TimeoutSeconds = [Math]::Max(0, $TimeoutSeconds)
+    $elapsed = 0
+    while ($elapsed -le $TimeoutSeconds) {
+        $dbStatus = Test-DatabaseRunning
+        if ($dbStatus.Both) {
+            $pgPort = Get-HostPort -Container $Script:PostgresContainerName -ContainerPort 5432 -EnvVar "POSTGRES_HOST_PORT" -DefaultPort 15500
+            $redisPort = Get-HostPort -Container $Script:RedisContainerName -ContainerPort 6379 -EnvVar "REDIS_HOST_PORT" -DefaultPort 16380
+            if ((Test-TcpPortOpen -Port $pgPort) -and (Test-TcpPortOpen -Port $redisPort)) {
+                Write-ColorOutput "✅ 数据库服务已就绪 (PostgreSQL: $pgPort, Redis: $redisPort)" "Green"
+                return
+            }
+        }
+        if ($elapsed -ge $TimeoutSeconds) { break }
+        if ($elapsed -eq 0) {
+            Write-ColorOutput "⏳ 等待数据库服务就绪 (最多 $TimeoutSeconds 秒)..." "Yellow"
+        }
+        Start-Sleep -Seconds 1
+        $elapsed++
+    }
+
+    $finalStatus = Test-DatabaseRunning
+    if (-not $finalStatus.Both) {
+        Write-ColorOutput "❌ 数据库容器未能进入运行状态:" "Red"
+        Write-ColorOutput "  - PostgreSQL ($($Script:PostgresContainerName)): $($finalStatus.PostgreSQLState)" "Red"
+        Write-ColorOutput "  - Redis ($($Script:RedisContainerName)): $($finalStatus.RedisState)" "Red"
+        throw "数据库服务启动验证失败，请检查 Docker 容器日志"
+    }
+
+    Write-ColorOutput "⚠️ 数据库容器已运行，但端口在 $TimeoutSeconds 秒内未完全响应，后续服务可能需稍候连接" "Yellow"
+}
+
+# 检查数据库容器是否已运行
+function Test-DatabaseRunning {
+    if (-not (Test-DockerDaemonRunning)) {
+        return @{
+            DockerRunning   = $false
+            PostgreSQL      = $false
+            Redis           = $false
+            Both            = $false
+            PostgreSQLState = "unknown"
+            RedisState      = "unknown"
+        }
+    }
+
+    $pgState = Get-DockerContainerState -ContainerName $Script:PostgresContainerName
+    $redisState = Get-DockerContainerState -ContainerName $Script:RedisContainerName
+    $pgRunning = ($pgState -eq "running")
+    $redisRunning = ($redisState -eq "running")
+
+    return @{
+        DockerRunning   = $true
+        PostgreSQL      = $pgRunning
+        Redis           = $redisRunning
+        Both            = ($pgRunning -and $redisRunning)
+        PostgreSQLState = $pgState
+        RedisState      = $redisState
+    }
+}
+
+# 启动数据库服务（未启动时自动拉起 Docker 引擎及缺失的数据库容器）
+function Start-DatabaseServices {
+    Write-ColorOutput "`n🗄️ 检查并启动数据库服务..." "Blue"
+
+    Ensure-DockerDaemonRunning
+
     $dbStatus = Test-DatabaseRunning
     if ($dbStatus.Both) {
-        Write-ColorOutput "✅ 数据库服务验证通过" "Green"
-    } else {
-        Write-ColorOutput "⚠️ 数据库服务可能未完全启动" "Yellow"
-        if (-not $dbStatus.PostgreSQL) {
-            Write-ColorOutput "  - PostgreSQL: 未检测到" "Red"
-        }
-        if (-not $dbStatus.Redis) {
-            Write-ColorOutput "  - Redis: 未检测到" "Red"
-        }
+        Write-ColorOutput "✅ 数据库服务已在运行中，跳过启动" "Green"
+        Write-ColorOutput "  - PostgreSQL: $($Script:PostgresContainerName)" "Gray"
+        Write-ColorOutput "  - Redis: $($Script:RedisContainerName)" "Gray"
+        return
     }
+
+    if ($dbStatus.PostgreSQL -or $dbStatus.Redis) {
+        Write-ColorOutput "⚠️ 部分数据库服务已运行，将自动启动缺失服务:" "Yellow"
+    } else {
+        Write-ColorOutput "ℹ️ 检测到数据库容器未启动，将自动启动:" "Cyan"
+    }
+    Write-ColorOutput "  - PostgreSQL ($($Script:PostgresContainerName)): $($dbStatus.PostgreSQLState)" "Gray"
+    Write-ColorOutput "  - Redis ($($Script:RedisContainerName)): $($dbStatus.RedisState)" "Gray"
+
+    Start-MissingDatabaseContainers -DbStatus $dbStatus
+    Wait-DatabaseServicesReady -TimeoutSeconds $Wait
 }
 
 # 启动后端服务
@@ -819,16 +1047,10 @@ function Invoke-DevDiagnose {
 
     Write-Host ""
     Write-ColorOutput "🐳 检查 Docker 服务..." "Blue"
-    try {
-        $null = & docker info 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            Write-StatusLine -Message "Docker 服务" -Status "OK"
-        } else {
-            Write-StatusLine -Message "Docker 服务" -Status "ERROR" -Detail "Docker 未运行或无权限"
-        }
-    }
-    catch {
-        Write-StatusLine -Message "Docker 服务" -Status "ERROR" -Detail $_.Exception.Message
+    if (Test-DockerDaemonRunning) {
+        Write-StatusLine -Message "Docker 服务" -Status "OK"
+    } else {
+        Write-StatusLine -Message "Docker 服务" -Status "ERROR" -Detail "Docker 未运行或无权限"
     }
 
     Write-Host ""
@@ -842,11 +1064,11 @@ function Invoke-DevDiagnose {
 
     foreach ($c in $containers) {
         try {
-            $running = docker ps --filter "name=$($c.Container)" --format "{{.Names}}" 2>$null
-            if ($running -eq $c.Container) {
+            $state = Get-DockerContainerState -ContainerName $c.Container
+            if ($state -eq "running") {
                 Write-StatusLine -Message "$($c.Name) 容器" -Status "OK" -Detail "$($c.Container) 运行中"
             } else {
-                Write-StatusLine -Message "$($c.Name) 容器" -Status "WARN" -Detail "未运行"
+                Write-StatusLine -Message "$($c.Name) 容器" -Status "WARN" -Detail "$($c.Container) 未运行 (状态: $state)"
             }
         }
         catch {
