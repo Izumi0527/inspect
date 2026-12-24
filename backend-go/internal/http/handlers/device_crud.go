@@ -343,6 +343,15 @@ func buildDeviceUpdates(payload map[string]interface{}) map[string]interface{} {
 		}
 	}
 
+	if value, ok := payload["topology_role"]; ok {
+		if text, ok := value.(string); ok {
+			updates["topology_role"] = strings.TrimSpace(text)
+		} else {
+			// 原样保留 nil 或非字符串值，交由 Service.UpdateDevice 明确报错而非静默丢弃
+			updates["topology_role"] = value
+		}
+	}
+
 	if value, ok := payload["group_id"]; ok {
 		if value == nil {
 			updates["group_id"] = nil

@@ -1,5 +1,6 @@
 import { Device } from '../types'
 import { DeviceFormData } from '../components/forms/DeviceForm'
+import { normalizeTopologyRole } from '@/utils/topologyRoles'
 
 const defaultVendorMap: Record<string, string> = {
   switch: 'huawei',
@@ -141,6 +142,7 @@ interface DevicePayloadBody {
   ip: string
   ip_address: string
   device_type: string
+  topology_role?: string
   vendor: string
   location: string
   description: string
@@ -183,6 +185,7 @@ const buildCommonPayload = (formData: DeviceFormData, mode: 'create' | 'update')
     ip: formData.ip,
     ip_address: formData.ip,
     device_type: formData.device_type,
+    topology_role: normalizeTopologyRole(formData.topology_role) ?? '',
     vendor: pickVendor(formData.vendor, formData.device_type),
     location: formData.location || '',
     description: formData.description || '',
@@ -329,6 +332,10 @@ export const buildFormInitialData = (device?: Device | null): Partial<Device> | 
 
   return {
     ...device,
+    topology_role:
+      device.topology_role_manual === true
+        ? normalizeTopologyRole(device.topology_role) ?? ''
+        : '',
     vendor: pickVendor(device.vendor, device.device_type),
     cli_protocol: cliProtocol,
     ssh_config: sshConfig,

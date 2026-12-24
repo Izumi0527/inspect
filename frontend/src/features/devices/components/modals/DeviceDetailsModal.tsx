@@ -25,6 +25,7 @@ import {
 } from '../../api/devices.api'
 import { formatDate } from '@/utils/formatters'
 import { getDeviceTypeLabel } from '@/utils/deviceTypes'
+import { getTopologyRoleLabel, normalizeTopologyRole } from '@/utils/topologyRoles'
 import toast from 'react-hot-toast'
 
 const PERFORMANCE_RANGES = [
@@ -372,6 +373,14 @@ export const DeviceDetailsModal: React.FC<DeviceDetailsModalProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <InfoRow label="设备类型" value={getDeviceTypeLabel(device.device_type)} />
+          <InfoRow
+            label="拓扑角色"
+            value={
+              device.topology_role_manual && normalizeTopologyRole(device.topology_role)
+                ? `${getTopologyRoleLabel(device.topology_role)}（手动）`
+                : '自动识别'
+            }
+          />
           <InfoRow label="运行状态" value={<Badge variant="outline">{device.status}</Badge>} />
           <InfoRow label="IP 地址" value={device.ip} />
           <InfoRow label="所在位置" value={device.location || '未设置'} />

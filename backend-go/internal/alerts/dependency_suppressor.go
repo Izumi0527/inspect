@@ -12,16 +12,16 @@ import (
 
 var ErrDependencyCycle = errors.New("dependency cycle detected")
 
-// TopologyRoleRank 返回设备拓扑角色权重：core(4) > distribution(3) > access(2) > endpoint(1)。
+// TopologyRoleRank 返回设备拓扑角色权重：core/router/firewall(4) > distribution/aggregation(3) > access(2) > endpoint/edge(1)。
 func TopologyRoleRank(role string) int {
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "core":
+	case "core", "router", "firewall":
 		return 4
-	case "distribution":
+	case "distribution", "aggregation":
 		return 3
 	case "access":
 		return 2
-	case "endpoint":
+	case "endpoint", "edge":
 		return 1
 	default:
 		return 2

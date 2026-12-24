@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -17,12 +18,15 @@ const (
 	TopologyRoleSourceType     = "type"
 	TopologyRoleSourceName     = "name"
 	TopologyRoleSourceInferred = "inferred"
+	TopologyRoleSourceManual   = "manual"
 )
 
 // TopologyRoleDevice 描述拓扑角色推断所需的设备最小投影。
 type TopologyRoleDevice struct {
 	ID                                                                                          int
 	Name, Hostname, IP, MAC, DetectedSysName, DetectedChassisID, DeviceType, DetectedDeviceType string
+	TopologyRole                                                                                string
+	TopologyRoleManual                                                                          bool
 }
 
 // TopologyRoleNeighbor 描述拓扑角色推断所需的 LLDP 邻居最小投影。
@@ -58,6 +62,29 @@ type topologyLookupIndices struct {
 	byIP, byName, byMAC map[string]int
 }
 
+// NormalizeTopologyRoleValue 将 6 个规范拓扑角色值及历史别名归一化为规范值。
+func NormalizeTopologyRoleValue(raw string) (string, bool) {
+	role, ok := topologyRoleFallbackMap[strings.ToLower(strings.TrimSpace(raw))]
+	return role, ok
+}
+
+// NormalizeManualTopologyRole 校验并归一化用户提交的手动拓扑角色。
+// 空串或 "auto" 表示取消手动锁定、恢复自动推断；非法值返回 error。
+func NormalizeManualTopologyRole(raw string) (role string, manual bool, err error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" || trimmed == "auto" {
+		return "", false, nil
+	}
+	normalized, ok := NormalizeTopologyRoleValue(trimmed)
+	if !ok {
+		if len(trimmed) > 32 {
+			return "", false, fmt.Errorf("invalid topology_role")
+		}
+		return "", false, fmt.Errorf("invalid topology_role: %q", trimmed)
+	}
+	return normalized, true, nil
+}
+
 // RoleFromDeviceName 按「核心 -> 汇聚 -> 接入」顺序匹配设备名中的层级关键字。
 func RoleFromDeviceName(name string) (string, bool) {
 	for _, rule := range topologyRoleNameRules {
@@ -83,6 +110,12 @@ func InferTopologyRoles(devs []TopologyRoleDevice, neighbors []TopologyRoleNeigh
 
 	pending := make([]TopologyRoleDevice, 0, len(sorted))
 	for _, d := range sorted {
+		if d.TopologyRoleManual {
+			if role, ok := NormalizeTopologyRoleValue(d.TopologyRole); ok {
+				results[d.ID] = TopologyRoleResult{Role: role, Source: TopologyRoleSourceManual}
+				continue
+			}
+		}
 		if role, ok := roleFromType(effectiveDeviceType(d.DeviceType, d.DetectedDeviceType)); ok {
 			results[d.ID] = TopologyRoleResult{Role: role, Source: TopologyRoleSourceType}
 		} else if role, ok := RoleFromDeviceName(d.Name); ok {
@@ -93,6 +126,16 @@ func InferTopologyRoles(devs []TopologyRoleDevice, neighbors []TopologyRoleNeigh
 	}
 	assignInferredSwitchRoles(pending, adj, comp, results)
 	return results
+}
+
+// InferSingleDeviceTopologyRoleWithManual 在支持手动锁定的场景下执行单机角色回退。
+func InferSingleDeviceTopologyRoleWithManual(deviceType, detectedType, name, fallback string, manual bool) TopologyRoleResult {
+	if manual {
+		if role, ok := NormalizeTopologyRoleValue(fallback); ok {
+			return TopologyRoleResult{Role: role, Source: TopologyRoleSourceManual}
+		}
+	}
+	return InferSingleDeviceTopologyRole(deviceType, detectedType, name, fallback)
 }
 
 // InferSingleDeviceTopologyRole 在全网拓扑查询降级或缺失目标设备时执行单机角色回退。

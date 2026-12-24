@@ -101,4 +101,24 @@ describe('inferNodeRoles', () => {
     const roles = inferNodeRoles({ nodes: [node(1, 'lonely')], links: [] })
     expect(roles.get(1)).toEqual({ role: 'access', source: 'inferred' })
   })
+
+  it('手动指定的 topologyRole 优先级最高，且手动核心会自动联动 coreComponents', () => {
+    const topology: NetworkTopology = {
+      nodes: [
+        { ...node(1, '16F接入交换机', 'firewall'), topologyRole: 'core' },
+        { ...node(2, '核心交换机', 'switch'), topologyRole: 'aggregation' },
+        node(3, 'sw-mid'),
+        node(4, 'sw-leaf-1'),
+        node(5, 'sw-leaf-2'),
+      ],
+      links: [link(1, 3), link(3, 4), link(3, 5), link(1, 2)],
+    }
+    const roles = inferNodeRoles(topology)
+    expect(roles.get(1)).toEqual({ role: 'core', source: 'manual' })
+    expect(roles.get(2)).toEqual({ role: 'aggregation', source: 'manual' })
+    // 同一分量已有手动核心（节点 1），度最大的多度交换机节点 3 应推断为汇聚而非核心
+    expect(roles.get(3)).toEqual({ role: 'aggregation', source: 'inferred' })
+    expect(roles.get(4)).toEqual({ role: 'access', source: 'inferred' })
+    expect(roles.get(5)).toEqual({ role: 'access', source: 'inferred' })
+  })
 })

@@ -550,4 +550,65 @@ describe("DeviceDetailsModal", () => {
 
     expect(screen.getByRole("button", { name: "重置指纹" })).toBeDisabled();
   });
+
+  it("应正确展示拓扑角色（手动标记与自动识别）", async () => {
+    (fetchDevicePerformance as jest.Mock).mockResolvedValue({
+      current: {},
+      history: [],
+    });
+
+    const { rerender } = render(
+      <DeviceDetailsModal
+        isOpen={true}
+        loading={false}
+        onClose={jest.fn()}
+        device={{
+          id: 30,
+          name: "core-30",
+          ip: "10.0.0.30",
+          device_type: "switch",
+          topology_role: "core",
+          topology_role_manual: true,
+          status: "online",
+          location: "",
+          last_seen: "",
+          uptime: "",
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(fetchDevicePerformance).toHaveBeenCalledWith(30, "24h");
+    });
+
+    const manualRow = screen.getByText("拓扑角色").closest("div");
+    expect(manualRow).not.toBeNull();
+    expect(within(manualRow as HTMLElement).getByText("核心（手动）")).toBeInTheDocument();
+
+    rerender(
+      <DeviceDetailsModal
+        isOpen={true}
+        loading={false}
+        onClose={jest.fn()}
+        device={{
+          id: 31,
+          name: "sw-31",
+          ip: "10.0.0.31",
+          device_type: "switch",
+          topology_role: "core",
+          topology_role_manual: false,
+          status: "online",
+          location: "",
+          last_seen: "",
+          uptime: "",
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      const autoRow = screen.getByText("拓扑角色").closest("div");
+      expect(autoRow).not.toBeNull();
+      expect(within(autoRow as HTMLElement).getByText("自动识别")).toBeInTheDocument();
+    });
+  });
 });

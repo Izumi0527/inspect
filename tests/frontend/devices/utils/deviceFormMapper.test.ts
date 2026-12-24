@@ -252,4 +252,62 @@ describe('deviceFormMapper', () => {
 
     expect(payload.vendor).toBe('qianxin')
   })
+
+  it('topology_role 在表单初始值与提交 payload 中应正确归一化（auto/空转为 ""）', () => {
+    const initialWithAlias = buildFormInitialData({
+      id: 1,
+      name: 'dist-01',
+      ip: '10.0.0.10',
+      device_type: 'switch',
+      topology_role: 'distribution' as any,
+      topology_role_manual: true,
+      status: 'online',
+      location: '',
+      last_seen: '',
+      uptime: '',
+    })
+    expect(initialWithAlias?.topology_role).toBe('aggregation')
+    expect(initialWithAlias?.topology_role_manual).toBe(true)
+
+    const initialEmpty = buildFormInitialData({
+      id: 2,
+      name: 'sw-02',
+      ip: '10.0.0.11',
+      device_type: 'switch',
+      topology_role: '',
+      status: 'online',
+      location: '',
+      last_seen: '',
+      uptime: '',
+    })
+    expect(initialEmpty?.topology_role).toBe('')
+
+    const initialNonManual = buildFormInitialData({
+      id: 3,
+      name: 'sw-03',
+      ip: '10.0.0.13',
+      device_type: 'switch',
+      topology_role: 'core',
+      topology_role_manual: false,
+      status: 'online',
+      location: '',
+      last_seen: '',
+      uptime: '',
+    })
+    expect(initialNonManual?.topology_role).toBe('')
+
+    const baseForm = {
+      name: 'sw-role',
+      ip: '10.0.0.12',
+      device_type: 'switch' as const,
+      vendor: 'huawei' as const,
+      location: '',
+      description: '',
+      cli_protocol: 'none' as const,
+    }
+
+    expect(mapFormDataToApiPayload({ ...baseForm, topology_role: 'core' }).topology_role).toBe('core')
+    expect(mapFormDataToUpdatePayload({ ...baseForm, topology_role: 'auto' }).topology_role).toBe('')
+    expect(mapFormDataToUpdatePayload({ ...baseForm, topology_role: undefined }).topology_role).toBe('')
+  })
 })

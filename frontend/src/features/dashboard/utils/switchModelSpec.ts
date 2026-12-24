@@ -34,11 +34,11 @@ const EXPLICIT_RULES: readonly ProfileRule[] = [
 // 注：仅匹配 8/24/48，避免将 H3C 的 -28S / -52S（电口下行 + 万兆光上行）误判为全光口。
 const DOWNLINK_RULES: readonly ProfileRule[] = [
   {
-    pattern: /(?<![0-9])8(?:GT|GE|TE|T|P|LP|TC|PC|UX|UM|M)[-\s]?(?:2X2G|4(?:SFP|XS|XE|XC|S|X|G|Q|C|F))/i,
+    pattern: /(?<![0-9])8(?:GT|GE|TE|T|P|LP|TC|PC|UX|UM|UN|M)[-\s]?(?:2X2G|4(?:SFP|XS|XE|XC|S|X|G|Q|C|F))/i,
     profile: '8e-4f',
   },
   {
-    pattern: /(?<![0-9])8(?:GT|GE|TE|T|P|LP|TC|PC|UX|UM|M)[-\s]?2(?:SFP|XS|XE|XC|S|X|G|Q|C|F)/i,
+    pattern: /(?<![0-9])8(?:GT|GE|TE|T|P|LP|TC|PC|UX|UM|UN|M)[-\s]?2(?:SFP|XS|XE|XC|S|X|G|Q|C|F)/i,
     profile: '8e-2f',
   },
   {
@@ -46,19 +46,19 @@ const DOWNLINK_RULES: readonly ProfileRule[] = [
     profile: '8e-2f',
   },
   {
-    pattern: /(?<![0-9])48(?:SFP|XS|VS|FS|F|S|X|Y)(?:\d+(?:XS|XE|XC|SFP|S|X|Q|C|CQ|Y|G|F)|[-_/]|$)/i,
+    pattern: /(?<![0-9])48(?:SFP|XS|VS|FS|F|S|X|Y)(?:\d+(?:XS|XE|XC|SFP|S|X|Q|C|CQ|Y|G|F|J)|[-_/]|$)/i,
     profile: '48f-4f',
   },
   {
-    pattern: /(?<![0-9])24(?:SFP|XS|VS|FS|F|S|X|Y)(?:\d+(?:XS|XE|XC|SFP|S|X|Q|C|CQ|Y|G|F)|[-_/]|$)/i,
+    pattern: /(?<![0-9])24(?:SFP|XS|VS|FS|F|S|X|Y)(?:\d+(?:XS|XE|XC|SFP|S|X|Q|C|CQ|Y|G|F|J)|[-_/]|$)/i,
     profile: '24f-4f',
   },
   {
-    pattern: /(?<![0-9])48(?:GT|GE|TE|TS|TT|TP|T|P|LP|UX|UM|M|U|G)(?:\d|[-_/]|$)/i,
+    pattern: /(?<![0-9])48(?:GT|GE|TE|TS|TT|TP|T|P|LP|UX|UM|UN|M|U|G)(?:\d|[-_/]|$)/i,
     profile: '48e-4f',
   },
   {
-    pattern: /(?<![0-9])24(?:GT|GE|TE|TS|TT|TP|T|P|LP|UX|UM|M|U|G)(?:\d|[-_/]|$)/i,
+    pattern: /(?<![0-9])24(?:GT|GE|TE|TS|TT|TP|T|P|LP|UX|UM|UN|M|U|G)(?:\d|[-_/]|$)/i,
     profile: '24e-4f',
   },
 ]

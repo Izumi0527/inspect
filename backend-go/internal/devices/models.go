@@ -27,7 +27,9 @@ type Device struct {
 	DetectedChassisID *string `gorm:"column:detected_chassis_id"`
 	// LLDPStatus 是最近一轮有结论的 LLDP 可用性判定（ok/mib_unreachable/disabled），总览据此提示精确原因。
 	LLDPStatus      *string `gorm:"column:lldp_status"`
-	TopologyRole    string  `gorm:"column:topology_role;size:24;not null;default:'access'"`
+	TopologyRole string `gorm:"column:topology_role;size:24;not null;default:'access'"`
+	// TopologyRoleManual 标记 TopologyRole 是否由用户手动指定；为 false 时拓扑/详情按自动规则推断。
+	TopologyRoleManual bool `gorm:"column:topology_role_manual;not null;default:false"`
 	Vendor          string  `gorm:"column:vendor"`
 	Model           *string `gorm:"column:model"`
 	SerialNumber    *string `gorm:"column:serial_number"`

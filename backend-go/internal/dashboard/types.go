@@ -40,6 +40,7 @@ type TopologyNode struct {
 	IP              string `json:"ip"`
 	DeviceType      string `json:"device_type"`
 	DetectedType    string `json:"detected_type,omitempty"`
+	TopologyRole    string `json:"topology_role,omitempty"`
 	Vendor          string `json:"vendor,omitempty"`
 	Model           string `json:"model,omitempty"`
 	FirmwareVersion string `json:"firmware_version,omitempty"`

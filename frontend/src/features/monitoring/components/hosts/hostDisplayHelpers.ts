@@ -54,6 +54,7 @@ const TOPOLOGY_ROLE_MAP: Readonly<Record<string, StatusBadgeMeta>> = {
 }
 
 const TOPOLOGY_ROLE_SOURCE_MAP: Readonly<Record<string, string>> = {
+  manual: '手动指定',
   type: '按设备类型',
   name: '按名称识别',
   inferred: '按拓扑推断',

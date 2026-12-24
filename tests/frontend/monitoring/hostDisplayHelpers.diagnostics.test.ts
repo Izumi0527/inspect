@@ -149,6 +149,11 @@ describe('isNonPhysicalInterfaceName 物理口与非物理口识别', () => {
 
 describe('resolveTopologyRoleMeta 拓扑角色中文与来源映射', () => {
   it('映射全部角色枚举及来源文案', () => {
+    expect(resolveTopologyRoleMeta('core', 'manual')).toEqual({
+      label: '核心',
+      sourceLabel: '手动指定',
+      className: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300',
+    })
     expect(resolveTopologyRoleMeta('core', 'inferred')).toEqual({
       label: '核心',
       sourceLabel: '按拓扑推断',

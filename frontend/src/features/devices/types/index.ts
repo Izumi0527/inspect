@@ -3,7 +3,8 @@ export type DeviceStatus = 'online' | 'offline' | 'warning' | 'maintenance' | 'u
 
 // 设备类型枚举：取值、中文名与巡检模板匹配规则统一定义在 utils/deviceTypes
 import type { DeviceType } from '@/utils/deviceTypes'
-export type { DeviceType }
+import type { TopologyRole } from '@/utils/topologyRoles'
+export type { DeviceType, TopologyRole }
 
 // 设备厂商枚举（支持 Huawei / FutureMatrix / H3C / Qianxin，other 作为兜底）
 export type DeviceVendor =
@@ -120,6 +121,8 @@ export interface Device {
   ip: string
   ip_address?: string
   device_type: DeviceType
+  topology_role?: TopologyRole | ''
+  topology_role_manual?: boolean
   status: DeviceStatus
   location: string
   last_seen: string
@@ -196,6 +199,7 @@ export interface DeviceImportData {
   ip: string
   device_type: DeviceType
   vendor?: string
+  topology_role?: TopologyRole | ''
   location?: string
   description?: string
 

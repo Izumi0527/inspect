@@ -48,6 +48,10 @@ import {
   getDeviceTypeLabel,
   isDeviceType,
 } from "@/utils/deviceTypes";
+import {
+  getTopologyRoleLabel,
+  normalizeTopologyRole,
+} from "@/utils/topologyRoles";
 import { DeviceProbeButton } from "./DeviceProbeButton";
 import { BulkDeviceImport } from "./BulkDeviceImport";
 import { BulkDeviceUpdate } from "./BulkDeviceUpdate";
@@ -844,6 +848,33 @@ export const DeviceManagementView: React.FC = () => {
       width: "120px",
       render: (value) =>
         isDeviceType(value) ? getDeviceTypeLabel(value) : "-",
+    },
+    {
+      key: "topology_role",
+      title: "拓扑角色",
+      width: "110px",
+      render: (_, record) => {
+        const normalizedRole =
+          record.topology_role_manual && normalizeTopologyRole(record.topology_role);
+        if (normalizedRole) {
+          return (
+            <span
+              className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium border border-primary/25 bg-primary/10 text-primary dark:border-primary/40 dark:bg-primary/20 dark:text-primary"
+              title="手动指定的拓扑角色"
+            >
+              {getTopologyRoleLabel(normalizedRole)}
+            </span>
+          );
+        }
+        return (
+          <span
+            className="text-xs text-muted-foreground"
+            title="未手动指定，由拓扑按类型/名称/链路自动识别"
+          >
+            自动
+          </span>
+        );
+      },
     },
     {
       key: "status",

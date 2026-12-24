@@ -22,6 +22,12 @@ import { CLIConfigForm } from './CLIConfigForm'
 import { SNMPConfigForm } from './SNMPConfigForm'
 import { DEVICE_TYPES, DEVICE_TYPE_OPTIONS } from '@/utils/deviceTypes'
 import {
+  TOPOLOGY_ROLES,
+  TOPOLOGY_ROLE_AUTO,
+  TOPOLOGY_ROLE_OPTIONS,
+  normalizeTopologyRole,
+} from '@/utils/topologyRoles'
+import {
   Device,
   DeviceType,
   DeviceVendor,
@@ -74,6 +80,7 @@ const deviceFormSchema = z.object({
       '请输入有效的IP地址'
     ),
   device_type: z.enum(DEVICE_TYPES),
+  topology_role: z.enum([TOPOLOGY_ROLE_AUTO, ...TOPOLOGY_ROLES] as const).optional(),
   vendor: z.enum(['huawei', 'futurematrix', 'h3c', 'qianxin', 'other'] as const),
   location: z
     .string()
@@ -208,6 +215,7 @@ export const DeviceForm: React.FC<Props> = ({
       name: initialData?.name || '',
       ip: initialData?.ip || '',
       device_type: initialData?.device_type || 'switch',
+      topology_role: normalizeTopologyRole(initialData?.topology_role) ?? TOPOLOGY_ROLE_AUTO,
       vendor: (initialData?.vendor as DeviceVendor | undefined)
         || DEFAULT_VENDOR_BY_DEVICE_TYPE[initialData?.device_type || 'switch'],
       location: initialData?.location || '',
@@ -408,7 +416,34 @@ export const DeviceForm: React.FC<Props> = ({
                 </div>
 
                 {/* 第二行：可选项 */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* 拓扑角色 */}
+                  <div>
+                    <label className="block text-sm font-medium text-muted-foreground mb-1">
+                      拓扑角色
+                    </label>
+                    <Controller
+                      name="topology_role"
+                      control={control}
+                      render={({ field }) => (
+                        <SimpleSelect
+                          value={field.value ?? TOPOLOGY_ROLE_AUTO}
+                          onChange={(nextRole) => field.onChange(nextRole)}
+                          placeholder="选择拓扑角色"
+                        >
+                          {TOPOLOGY_ROLE_OPTIONS.map(option => (
+                            <SelectItem key={option.value} value={option.value}>
+                              {option.label}
+                            </SelectItem>
+                          ))}
+                        </SimpleSelect>
+                      )}
+                    />
+                    {errors.topology_role && (
+                      <p className="mt-1 text-sm text-red-600">{errors.topology_role.message}</p>
+                    )}
+                  </div>
+
                   {/* 位置信息 */}
                   <div>
                     <label className="block text-sm font-medium text-muted-foreground mb-1">

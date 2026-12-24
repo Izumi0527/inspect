@@ -21,6 +21,8 @@ const createMockDevice = (id: number, overrides: Partial<{
   name: string;
   ip: string;
   device_type: "router" | "switch";
+  topology_role?: "core" | "aggregation" | "access" | "router" | "firewall" | "edge" | "";
+  topology_role_manual?: boolean;
   status: "online" | "offline";
   location: string;
   last_seen: string;
@@ -31,6 +33,8 @@ const createMockDevice = (id: number, overrides: Partial<{
   name: overrides.name ?? `edge-0${id}`,
   ip: overrides.ip ?? `10.0.0.${id}`,
   device_type: overrides.device_type ?? ("router" as const),
+  topology_role: overrides.topology_role,
+  topology_role_manual: overrides.topology_role_manual,
   status: overrides.status ?? ("online" as const),
   location: overrides.location ?? "A区",
   last_seen: overrides.last_seen ?? "2026-03-10T00:00:00Z",
@@ -233,7 +237,10 @@ jest.mock("@/components/atoms", () => ({
         下一页
       </button>
       {data.map((item) => (
-        <div key={item.id}>{item.name}</div>
+        <div key={item.id}>
+          <span>{item.name}</span>
+          {columns?.find((column) => column.key === "topology_role")?.render?.(undefined, item)}
+        </div>
       ))}
       {/* 仅渲染首行操作列，供单台删除等行内操作用例驱动 */}
       {data[0] && columns?.find((column) => column.key === "actions")?.render?.(undefined, data[0])}
@@ -521,7 +528,7 @@ describe("DeviceManagementView", () => {
 
       expect(rows).toHaveLength(2);
       expect(rows[0]).toBe(
-        "设备名称,IP地址,设备类型,厂商,位置,描述,SNMP版本,SNMP端口,SNMP团体字符串,CLI协议,SSH用户名,SSH密码,SSH端口,Telnet用户名,Telnet密码,Telnet端口,Enable密码",
+        "设备名称,IP地址,设备类型,厂商,拓扑角色,位置,描述,SNMP版本,SNMP端口,SNMP团体字符串,CLI协议,SSH用户名,SSH密码,SSH端口,Telnet用户名,Telnet密码,Telnet端口,Enable密码",
       );
       // 示例行列数必须与表头一致，否则 Excel 打开后列会错位
       expect(rows[1].split(",")).toHaveLength(rows[0].split(",").length);
@@ -878,5 +885,31 @@ describe("DeviceManagementView", () => {
 
     expect(screen.queryByRole("button", { name: "确认删除" })).not.toBeInTheDocument();
     expect(batchDeleteDevices).not.toHaveBeenCalled();
+  });
+
+  it("设备列表拓扑角色列应区分手动指定与自动识别", async () => {
+    mockDevices = [
+      createMockDevice(1, {
+        name: "core-sw",
+        topology_role: "core",
+        topology_role_manual: true,
+      }),
+      createMockDevice(2, {
+        name: "auto-sw",
+        topology_role: "",
+        topology_role_manual: false,
+      }),
+    ];
+
+    render(<DeviceManagementView />);
+
+    await waitFor(() => {
+      expect(mockLoadDevices).toHaveBeenCalled();
+    });
+
+    expect(screen.getByText("核心")).toBeInTheDocument();
+    expect(
+      screen.getByTitle("未手动指定，由拓扑按类型/名称/链路自动识别"),
+    ).toHaveTextContent("自动");
   });
 });

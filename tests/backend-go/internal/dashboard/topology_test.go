@@ -159,3 +159,21 @@ func TestBuildNetworkTopology_UserEnteredIdentityBeatsDetectedAcrossDevices(t *t
 		}
 	}
 }
+
+func TestBuildNetworkTopology_ManualTopologyRole(t *testing.T) {
+	devs := []dashboard.TopologyDevice{
+		{ID: 1, Name: "sw-manual-alias", IP: "10.0.0.1", DeviceType: "switch", TopologyRole: "distribution", TopologyRoleManual: true, Status: "online"},
+		{ID: 2, Name: "sw-auto", IP: "10.0.0.2", DeviceType: "switch", TopologyRole: "core", TopologyRoleManual: false, Status: "online"},
+		{ID: 3, Name: "sw-manual-invalid", IP: "10.0.0.3", DeviceType: "switch", TopologyRole: "invalid", TopologyRoleManual: true, Status: "online"},
+	}
+	got := dashboard.BuildNetworkTopology(devs, nil)
+	if got.Nodes[0].TopologyRole != "aggregation" {
+		t.Fatalf("node 1 TopologyRole = %q, want %q", got.Nodes[0].TopologyRole, "aggregation")
+	}
+	if got.Nodes[1].TopologyRole != "" {
+		t.Fatalf("node 2 TopologyRole = %q, want empty", got.Nodes[1].TopologyRole)
+	}
+	if got.Nodes[2].TopologyRole != "" {
+		t.Fatalf("node 3 TopologyRole = %q, want empty", got.Nodes[2].TopologyRole)
+	}
+}

@@ -19,6 +19,7 @@ import {
 
 export const DEVICE_GROUPS_QUERY_KEY = ["device-groups"] as const;
 import { ApiResponse } from "@/lib/types/api-response.types";
+import { normalizeTopologyRole } from "@/utils/topologyRoles";
 import type {
   CreateDevicePayload,
   DevicePayload,
@@ -29,6 +30,8 @@ interface DeviceDto {
   name: string;
   ip_address: string;
   device_type: string;
+  topology_role?: string;
+  topology_role_manual?: boolean;
   vendor?: string;
   model?: string;
   serial_number?: string;
@@ -99,6 +102,7 @@ interface DeviceCreateRequestDto {
   name: string;
   ip_address: string;
   device_type: string;
+  topology_role?: string;
   vendor: string;
   model?: string;
   location?: string;
@@ -356,6 +360,11 @@ const mapImportDeviceToBackendCreate = (
     request.enable_password = device.enable_password || undefined;
   }
 
+  const topologyRole = device.topology_role?.trim();
+  if (topologyRole) {
+    request.topology_role = topologyRole;
+  }
+
   return request;
 };
 
@@ -534,11 +543,18 @@ const mapDevice = (dto: DeviceDto): Device => {
         }
       : undefined;
 
+  const normalizedTopologyRole =
+    dto.topology_role_manual === true
+      ? normalizeTopologyRole(dto.topology_role)
+      : undefined;
+
   return {
     id: dto.id,
     name: dto.name,
     ip: dto.ip_address,
     device_type: mappedDeviceType as Device["device_type"],
+    topology_role: normalizedTopologyRole ?? "",
+    topology_role_manual: normalizedTopologyRole !== undefined,
     status: (dto.status as Device["status"]) ?? "unknown",
     location: dto.location ?? "",
     last_seen: dto.last_seen ?? "",

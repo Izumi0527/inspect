@@ -180,11 +180,26 @@ func (s *Service) CreateDevice(ctx context.Context, req DeviceCreateRequest, cre
 		return nil, err
 	}
 
+	topologyRole := TopologyRoleAccess
+	topologyRoleManual := false
+	if req.TopologyRole != nil {
+		role, manual, err := NormalizeManualTopologyRole(*req.TopologyRole)
+		if err != nil {
+			return nil, err
+		}
+		if manual {
+			topologyRole = role
+			topologyRoleManual = true
+		}
+	}
+
 	device := Device{
-		Name:           name,
-		IPAddress:      ip,
-		DeviceType:     deviceType,
-		Vendor:         vendor,
+		Name:               name,
+		IPAddress:          ip,
+		DeviceType:         deviceType,
+		TopologyRole:       topologyRole,
+		TopologyRoleManual: topologyRoleManual,
+		Vendor:             vendor,
 		Model:          req.Model,
 		Location:       req.Location,
 		GroupID:        req.GroupID,
@@ -292,6 +307,29 @@ func (s *Service) UpdateDevice(ctx context.Context, deviceID int, updates map[st
 			return nil, fmt.Errorf("device_type cannot be empty")
 		}
 		updates["device_type"] = normalized
+	}
+
+	// 防御性防绕过：严禁外部直接写入 topology_role_manual，只能通过 topology_role 联动更新。
+	delete(updates, "topology_role_manual")
+	if raw, ok := updates["topology_role"]; ok {
+		if raw == nil {
+			updates["topology_role"] = TopologyRoleAccess
+			updates["topology_role_manual"] = false
+		} else if text, ok := raw.(string); ok {
+			role, manual, err := NormalizeManualTopologyRole(text)
+			if err != nil {
+				return nil, err
+			}
+			if manual {
+				updates["topology_role"] = role
+				updates["topology_role_manual"] = true
+			} else {
+				updates["topology_role"] = TopologyRoleAccess
+				updates["topology_role_manual"] = false
+			}
+		} else {
+			return nil, fmt.Errorf("topology_role must be a string")
+		}
 	}
 
 	if value, ok := updates["snmp_version"]; ok {
@@ -953,12 +991,23 @@ func buildDeviceResponse(device Device, alertCount *int) DeviceResponse {
 		status = defaultStatus
 	}
 
+	topologyRole := ""
+	topologyRoleManual := false
+	if device.TopologyRoleManual {
+		if norm, ok := NormalizeTopologyRoleValue(device.TopologyRole); ok {
+			topologyRole = norm
+			topologyRoleManual = true
+		}
+	}
+
 	response := DeviceResponse{
-		ID:              device.ID,
-		Name:            device.Name,
-		IPAddress:       device.IPAddress,
-		DeviceType:      device.DeviceType,
-		Vendor:          device.Vendor,
+		ID:                 device.ID,
+		Name:               device.Name,
+		IPAddress:          device.IPAddress,
+		DeviceType:         device.DeviceType,
+		TopologyRole:       topologyRole,
+		TopologyRoleManual: topologyRoleManual,
+		Vendor:             device.Vendor,
 		Model:           device.Model,
 		SerialNumber:    device.SerialNumber,
 		FirmwareVersion: device.FirmwareVersion,

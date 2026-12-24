@@ -182,3 +182,93 @@ func TestInferSingleDeviceTopologyRole(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeTopologyRoleValue(t *testing.T) {
+	cases := []struct {
+		raw    string
+		want   string
+		wantOK bool
+	}{
+		{"firewall", devices.TopologyRoleFirewall, true},
+		{"ROUTER", devices.TopologyRoleRouter, true},
+		{" core ", devices.TopologyRoleCore, true},
+		{"aggregation", devices.TopologyRoleAggregation, true},
+		{"distribution", devices.TopologyRoleAggregation, true},
+		{"access", devices.TopologyRoleAccess, true},
+		{"edge", devices.TopologyRoleEdge, true},
+		{"endpoint", devices.TopologyRoleEdge, true},
+		{"auto", "", false},
+		{"unknown", "", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := devices.NormalizeTopologyRoleValue(tc.raw)
+		if got != tc.want || ok != tc.wantOK {
+			t.Fatalf("NormalizeTopologyRoleValue(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+func TestNormalizeManualTopologyRole(t *testing.T) {
+	cases := []struct {
+		raw        string
+		wantRole   string
+		wantManual bool
+		wantErr    bool
+	}{
+		{"", "", false, false},
+		{"   ", "", false, false},
+		{"auto", "", false, false},
+		{" AUTO ", "", false, false},
+		{"core", devices.TopologyRoleCore, true, false},
+		{"distribution", devices.TopologyRoleAggregation, true, false},
+		{"endpoint", devices.TopologyRoleEdge, true, false},
+		{"firewall", devices.TopologyRoleFirewall, true, false},
+		{"router", devices.TopologyRoleRouter, true, false},
+		{"access", devices.TopologyRoleAccess, true, false},
+		{"invalid", "", false, true},
+	}
+	for _, tc := range cases {
+		role, manual, err := devices.NormalizeManualTopologyRole(tc.raw)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("NormalizeManualTopologyRole(%q) err = %v, wantErr=%v", tc.raw, err, tc.wantErr)
+		}
+		if role != tc.wantRole || manual != tc.wantManual {
+			t.Fatalf("NormalizeManualTopologyRole(%q) = (%q, %v), want (%q, %v)", tc.raw, role, manual, tc.wantRole, tc.wantManual)
+		}
+	}
+}
+
+func TestInferTopologyRoles_ManualOverride(t *testing.T) {
+	devs := []devices.TopologyRoleDevice{
+		{ID: 1, Name: "CORE-SW-01", DeviceType: "switch", TopologyRole: "edge", TopologyRoleManual: true},
+		{ID: 2, Name: "fw-01", DeviceType: "firewall", TopologyRole: "distribution", TopologyRoleManual: true},
+		{ID: 3, Name: "sw-auto", DeviceType: "switch", TopologyRole: "core", TopologyRoleManual: false},
+		{ID: 4, Name: "sw-bad-manual", DeviceType: "switch", TopologyRole: "invalid", TopologyRoleManual: true},
+	}
+	roles := devices.InferTopologyRoles(devs, nil)
+	if roles[1] != (devices.TopologyRoleResult{Role: devices.TopologyRoleEdge, Source: devices.TopologyRoleSourceManual}) {
+		t.Fatalf("dev 1 = %+v, want manual edge", roles[1])
+	}
+	if roles[2] != (devices.TopologyRoleResult{Role: devices.TopologyRoleAggregation, Source: devices.TopologyRoleSourceManual}) {
+		t.Fatalf("dev 2 = %+v, want manual aggregation", roles[2])
+	}
+	if roles[3] != (devices.TopologyRoleResult{Role: devices.TopologyRoleAccess, Source: devices.TopologyRoleSourceInferred}) {
+		t.Fatalf("dev 3 = %+v, want inferred access", roles[3])
+	}
+	if roles[4] != (devices.TopologyRoleResult{Role: devices.TopologyRoleAccess, Source: devices.TopologyRoleSourceInferred}) {
+		t.Fatalf("dev 4 = %+v, want inferred access when manual value invalid", roles[4])
+	}
+}
+
+func TestInferSingleDeviceTopologyRoleWithManual(t *testing.T) {
+	if got := devices.InferSingleDeviceTopologyRoleWithManual("firewall", "", "FW-01", "distribution", true); got != (devices.TopologyRoleResult{Role: devices.TopologyRoleAggregation, Source: devices.TopologyRoleSourceManual}) {
+		t.Fatalf("manual valid got %+v", got)
+	}
+	if got := devices.InferSingleDeviceTopologyRoleWithManual("switch", "router", "CORE-01", "invalid", true); got != (devices.TopologyRoleResult{Role: devices.TopologyRoleRouter, Source: devices.TopologyRoleSourceType}) {
+		t.Fatalf("manual invalid got %+v", got)
+	}
+	if got := devices.InferSingleDeviceTopologyRoleWithManual("switch", "", "CORE-01", "edge", false); got != (devices.TopologyRoleResult{Role: devices.TopologyRoleCore, Source: devices.TopologyRoleSourceName}) {
+		t.Fatalf("manual false got %+v", got)
+	}
+}

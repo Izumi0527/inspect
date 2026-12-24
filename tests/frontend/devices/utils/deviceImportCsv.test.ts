@@ -4,6 +4,7 @@ import {
   decodeCsvBytes,
   parseCsv,
   buildImportDevice,
+  normalizeImportTopologyRole,
   IMPORT_FIELD_DEFINITIONS,
   IMPORT_TEMPLATE_HEADERS,
 } from '@/features/devices/utils/deviceImportCsv'
@@ -43,6 +44,12 @@ describe('deviceImportCsv', () => {
 
     it('无法识别的列返回空串', () => {
       expect(detectImportField('备注列')).toBe('')
+    })
+
+    it('拓扑角色列头支持中英文别名识别', () => {
+      for (const alias of ['拓扑角色', 'topology_role', 'topologyrole', 'role', '角色', '拓扑层级', '层级']) {
+        expect(detectImportField(alias)).toBe('topology_role')
+      }
     })
   })
 
@@ -130,6 +137,42 @@ describe('deviceImportCsv', () => {
     it('奇安信及其别名归一化为 qianxin', () => {
       for (const raw of ['qianxin', 'QianXin', 'qianxinnsg', 'qianxin-nsg', 'legendsec', 'secgate', 'secgatensg', 'nsg', '奇安信', '网神', '奇安信网神']) {
         expect(buildImportDevice({ name: 'qx-fw', ip: '10.0.0.11', device_type: 'firewall', vendor: raw }).vendor).toBe('qianxin')
+      }
+    })
+
+    it('拓扑角色支持中英文别名归一化，自动/空值/未知值归一化为空串', () => {
+      const cases: Array<[string | undefined, string]> = [
+        ['核心', 'core'],
+        ['core', 'core'],
+        ['CORE', 'core'],
+        ['汇聚', 'aggregation'],
+        ['aggregation', 'aggregation'],
+        ['agg', 'aggregation'],
+        ['distribution', 'aggregation'],
+        ['dist', 'aggregation'],
+        ['接入', 'access'],
+        ['access', 'access'],
+        ['acc', 'access'],
+        ['路由', 'router'],
+        ['路由器', 'router'],
+        ['router', 'router'],
+        ['防火墙', 'firewall'],
+        ['firewall', 'firewall'],
+        ['终端', 'edge'],
+        ['edge', 'edge'],
+        ['endpoint', 'edge'],
+        ['自动', ''],
+        ['自动识别', ''],
+        ['auto', ''],
+        ['', ''],
+        [undefined, ''],
+        ['未知角色', ''],
+      ]
+      for (const [raw, expected] of cases) {
+        expect(normalizeImportTopologyRole(raw)).toBe(expected)
+        expect(
+          buildImportDevice({ name: 'dev', ip: '10.0.0.12', device_type: 'switch', topology_role: raw }).topology_role,
+        ).toBe(expected)
       }
     })
   })

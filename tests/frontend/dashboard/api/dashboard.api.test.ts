@@ -142,6 +142,32 @@ describe('dashboard.api', () => {
     expect(fallback.networkTopology).toEqual({ nodes: [], links: [] })
   })
 
+  it('应解析节点 topology_role：透传规范值、归一化旧别名并忽略非法值', async () => {
+    mockGet.mockResolvedValueOnce({
+      active_alerts: [],
+      network_overview: [],
+      network_topology: {
+        nodes: [
+          { id: 1, name: 'n1', device_type: 'switch', topology_role: 'core' },
+          { id: 2, name: 'n2', device_type: 'switch', topology_role: 'DISTRIBUTION' },
+          { id: 3, name: 'n3', device_type: 'switch', topology_role: ' endpoint ' },
+          { id: 4, name: 'n4', device_type: 'switch', topology_role: 'invalid_role' },
+          { id: 5, name: 'n5', device_type: 'switch', topology_role: '' },
+        ],
+        links: [],
+      },
+    })
+
+    const result = await fetchDashboardData()
+    expect(result.networkTopology.nodes.map((n) => n.topologyRole)).toEqual([
+      'core',
+      'aggregation',
+      'edge',
+      undefined,
+      undefined,
+    ])
+  })
+
   it('应把 network_topology.layout 映射为已保存布局，非法坐标条目丢弃，缺失时不带 layout', async () => {
     mockGet.mockResolvedValueOnce({
       active_alerts: [],

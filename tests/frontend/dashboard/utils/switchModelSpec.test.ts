@@ -27,6 +27,10 @@ describe('resolveSwitchPortProfile', () => {
 
     // 24 电 4 光
     { model: 'S5735-S24T4XE-V2', expected: '24e-4f', vendor: 'Huawei' },
+    { model: 'S5736-S24T4XC', expected: '24e-4f', vendor: 'Huawei' },
+    { model: 'S5736-S24U4XC', expected: '24e-4f', vendor: 'Huawei' },
+    { model: 'S5736-S24UM4XC', expected: '24e-4f', vendor: 'Huawei' },
+    { model: 'S5755-H24UN4Y2CZ', expected: '24e-4f', vendor: 'Huawei' },
     { model: 'S5700-28P-LI-AC', expected: '24e-4f', vendor: 'Huawei' },
     { model: 'S5130S-28S-EI', expected: '24e-4f', vendor: 'H3C' },
     { model: 'WS-C2960-24TT-L', expected: '24e-4f', vendor: 'Cisco' },
@@ -35,6 +39,9 @@ describe('resolveSwitchPortProfile', () => {
 
     // 48 电 4 光
     { model: 'S5735-S48T4X', expected: '48e-4f', vendor: 'Huawei' },
+    { model: 'S5736-S48T4XC', expected: '48e-4f', vendor: 'Huawei' },
+    { model: 'S5736-S48U4XC', expected: '48e-4f', vendor: 'Huawei' },
+    { model: 'S5755-H48UN4Y2CZ', expected: '48e-4f', vendor: 'Huawei' },
     { model: 'S5720-52X-LI-AC', expected: '48e-4f', vendor: 'Huawei' },
     { model: 'S5130S-52S-EI', expected: '48e-4f', vendor: 'H3C' },
     { model: 'C9200L-48P-4X', expected: '48e-4f', vendor: 'Cisco' },
@@ -43,6 +50,8 @@ describe('resolveSwitchPortProfile', () => {
 
     // 24 光 4 光
     { model: 'S5736-S24S4XC', expected: '24f-4f', vendor: 'Huawei' },
+    { model: 'S5735-S24S4J', expected: '24f-4f', vendor: 'Huawei' },
+    { model: '24S4J', expected: '24f-4f' },
     { model: 'S5720-28X-SI-24S-AC', expected: '24f-4f', vendor: 'Huawei' },
     { model: 'S5130S-28F-EI', expected: '24f-4f', vendor: 'H3C' },
     { model: 'S6730-H24X6C', expected: '24f-4f', vendor: 'Huawei' },
@@ -51,6 +60,8 @@ describe('resolveSwitchPortProfile', () => {
 
     // 48 光 4 光
     { model: 'S5735-S48S4X', expected: '48f-4f', vendor: 'Huawei' },
+    { model: 'S5736-S48S4XC', expected: '48f-4f', vendor: 'Huawei' },
+    { model: '48S4J', expected: '48f-4f' },
     { model: 'S6730-H48X6C', expected: '48f-4f', vendor: 'Huawei' },
     { model: 'S6735-S48X6C', expected: '48f-4f', vendor: 'Huawei' },
     { model: 'S5130S-52F-EI', expected: '48f-4f', vendor: 'H3C' },

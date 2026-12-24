@@ -245,10 +245,27 @@ const SWITCH_PROFILE_ICON_NAME: Record<SwitchPortProfile, DeviceIconName> = {
 }
 
 const DEFAULT_SWITCH_SPEC = SWITCH_ICON_SPECS['24e-4f']
+const DEFAULT_OPTICAL_SWITCH_SPEC = SWITCH_ICON_SPECS['24f-4f']
 
 const SWITCH_ROLE_VISUAL: Partial<Record<NetworkRole, TopologyNodeVisualMeta>> = {
-  core: { ...deviceVisualMetaMap.CoreSwitch, iconBackdropClassName: 'fill-indigo-500/10 dark:fill-indigo-400/15', subtitle: '核心交换机', strokeWidth: 2 },
-  aggregation: { ...deviceVisualMetaMap.AggregationSwitch, iconBackdropClassName: 'fill-blue-500/10 dark:fill-blue-400/15', subtitle: '汇聚交换机', strokeWidth: 1.75 },
+  core: {
+    ...deviceVisualMetaMap.CoreSwitch,
+    icon: 'Switch24F4F',
+    iconBackdropClassName: 'fill-indigo-500/10 dark:fill-indigo-400/15',
+    subtitle: '核心交换机',
+    strokeWidth: 2,
+    iconWidth: DEFAULT_OPTICAL_SWITCH_SPEC.iconWidth,
+    iconHeight: DEFAULT_OPTICAL_SWITCH_SPEC.iconHeight,
+  },
+  aggregation: {
+    ...deviceVisualMetaMap.AggregationSwitch,
+    icon: 'Switch24F4F',
+    iconBackdropClassName: 'fill-blue-500/10 dark:fill-blue-400/15',
+    subtitle: '汇聚交换机',
+    strokeWidth: 1.75,
+    iconWidth: DEFAULT_OPTICAL_SWITCH_SPEC.iconWidth,
+    iconHeight: DEFAULT_OPTICAL_SWITCH_SPEC.iconHeight,
+  },
   access: {
     ...deviceVisualMetaMap.AccessSwitch,
     iconBackdropClassName: 'fill-teal-500/10 dark:fill-teal-400/15',
@@ -274,7 +291,6 @@ export const getTopologyNodeVisualMeta = (
 ): TopologyNodeVisualMeta => {
   const normalizedType = deviceType.trim().toLowerCase()
   if (normalizedType === 'switch') {
-    if (role === 'core') return SWITCH_ROLE_VISUAL.core!
     const fallback: TopologyNodeVisualMeta =
       (role && SWITCH_ROLE_VISUAL[role]) || {
         ...deviceVisualMetaMap.Network,

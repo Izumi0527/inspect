@@ -723,6 +723,7 @@ func (w *MetricsWriter) GetHostDetail(
 		PatchVersion        *string    `gorm:"column:patch_version"`
 		Location            *string    `gorm:"column:location"`
 		TopologyRole        string     `gorm:"column:topology_role"`
+		TopologyRoleManual  bool       `gorm:"column:topology_role_manual"`
 		GroupID             *int       `gorm:"column:group_id"`
 		GroupName           string     `gorm:"column:group_name"`
 		Status              string     `gorm:"column:status"`
@@ -748,7 +749,7 @@ func (w *MetricsWriter) GetHostDetail(
 		Table("devices AS d").
 		Select(`
 			d.id, d.name, d.ip_address, d.hostname, d.detected_sys_name, d.device_type, d.detected_device_type, d.vendor, d.model,
-			d.serial_number, d.firmware_version, d.patch_version, d.location, COALESCE(d.topology_role, 'access') AS topology_role,
+			d.serial_number, d.firmware_version, d.patch_version, d.location, COALESCE(d.topology_role, 'access') AS topology_role, COALESCE(d.topology_role_manual, false) AS topology_role_manual,
 			d.group_id, COALESCE(dg.name, '') AS group_name, d.status, d.is_monitored,
 			d.cpu_usage, d.memory_usage, d.temperature, d.uptime, d.response_time, d.last_seen,
 			d.icmp_status, d.snmp_status, d.cli_protocol,
@@ -825,7 +826,7 @@ func (w *MetricsWriter) GetHostDetail(
 	resp.PatchVersion = resolveHostPatchVersion(dev.PatchVersion, dev.FirmwareVersion)
 	resp.SerialNumber = normalizeOptionalString(dev.SerialNumber)
 	resp.Location = dev.Location
-	roleRes := w.resolveDeviceTopologyRole(ctx, dev.ID, dev.DeviceType, dev.DetectedDeviceType, dev.Name, dev.TopologyRole)
+	roleRes := w.resolveDeviceTopologyRole(ctx, dev.ID, dev.DeviceType, dev.DetectedDeviceType, dev.Name, dev.TopologyRole, dev.TopologyRoleManual)
 	resp.TopologyRole = roleRes.Role
 	resp.TopologyRoleSource = roleRes.Source
 
@@ -916,9 +917,10 @@ func (w *MetricsWriter) resolveDeviceTopologyRole(
 	detectedType *string,
 	name string,
 	fallbackRole string,
+	manual bool,
 ) devices.TopologyRoleResult {
 	fallback := func() devices.TopologyRoleResult {
-		return devices.InferSingleDeviceTopologyRole(deviceType, derefStr(detectedType, ""), name, fallbackRole)
+		return devices.InferSingleDeviceTopologyRoleWithManual(deviceType, derefStr(detectedType, ""), name, fallbackRole, manual)
 	}
 	if w == nil || w.db == nil {
 		return fallback()
@@ -951,11 +953,13 @@ func (w *MetricsWriter) queryTopologyRoleDevices(ctx context.Context) ([]devices
 		DetectedChassisID  *string `gorm:"column:detected_chassis_id"`
 		DeviceType         string  `gorm:"column:device_type"`
 		DetectedDeviceType *string `gorm:"column:detected_device_type"`
+		TopologyRole       string  `gorm:"column:topology_role"`
+		TopologyRoleManual bool    `gorm:"column:topology_role_manual"`
 	}
 	rows := make([]row, 0)
 	if err := w.db.WithContext(ctx).
 		Table("devices").
-		Select("id, name, hostname, ip_address, mac_address, detected_sys_name, detected_chassis_id, device_type, detected_device_type").
+		Select("id, name, hostname, ip_address, mac_address, detected_sys_name, detected_chassis_id, device_type, detected_device_type, COALESCE(topology_role, 'access') AS topology_role, COALESCE(topology_role_manual, false) AS topology_role_manual").
 		Order("id").
 		Scan(&rows).Error; err != nil {
 		return nil, err
@@ -972,6 +976,8 @@ func (w *MetricsWriter) queryTopologyRoleDevices(ctx context.Context) ([]devices
 			DetectedChassisID:  derefStr(r.DetectedChassisID, ""),
 			DeviceType:         r.DeviceType,
 			DetectedDeviceType: derefStr(r.DetectedDeviceType, ""),
+			TopologyRole:       r.TopologyRole,
+			TopologyRoleManual: r.TopologyRoleManual,
 		})
 	}
 	return out, nil

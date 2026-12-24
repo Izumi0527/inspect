@@ -51,6 +51,7 @@ type DeviceCreateRequest struct {
 	Name           string      `json:"name"`
 	IPAddress      string      `json:"ip_address"`
 	DeviceType     string      `json:"device_type"`
+	TopologyRole   *string     `json:"topology_role,omitempty"`
 	Vendor         string      `json:"vendor"`
 	Model          *string     `json:"model,omitempty"`
 	Location       *string     `json:"location,omitempty"`
@@ -74,8 +75,10 @@ type DeviceResponse struct {
 	ID              int         `json:"id"`
 	Name            string      `json:"name"`
 	IPAddress       string      `json:"ip_address"`
-	DeviceType      string      `json:"device_type"`
-	Vendor          string      `json:"vendor"`
+	DeviceType         string      `json:"device_type"`
+	TopologyRole       string      `json:"topology_role"`
+	TopologyRoleManual bool        `json:"topology_role_manual"`
+	Vendor             string      `json:"vendor"`
 	Model           *string     `json:"model,omitempty"`
 	SerialNumber    *string     `json:"serial_number,omitempty"`
 	FirmwareVersion *string     `json:"firmware_version,omitempty"`

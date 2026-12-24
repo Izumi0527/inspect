@@ -510,11 +510,13 @@ describe('NetworkTopologyGraph', () => {
     const accNode = screen.getByRole('button', { name: '设备节点 接入交换机-01' })
 
     expect(coreNode).toHaveAttribute('data-role', 'core')
-    expect(coreNode).toHaveAttribute('data-icon', 'CoreSwitch')
+    expect(coreNode).toHaveAttribute('data-icon', 'Switch24F4F')
+    expect(coreNode.querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24f-4f.png')
     expect(coreNode).toHaveTextContent('核心交换机')
 
     expect(aggNode).toHaveAttribute('data-role', 'aggregation')
-    expect(aggNode).toHaveAttribute('data-icon', 'AggregationSwitch')
+    expect(aggNode).toHaveAttribute('data-icon', 'Switch24F4F')
+    expect(aggNode.querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24f-4f.png')
     expect(aggNode).toHaveTextContent('汇聚交换机')
 
     expect(accNode).toHaveAttribute('data-role', 'access')
@@ -525,10 +527,12 @@ describe('NetworkTopologyGraph', () => {
     expect(screen.queryByTestId('topology-role-legend')).not.toBeInTheDocument()
   })
 
-  it('接入与汇聚交换机按具体型号匹配 6 款 2D 卡通图标，核心保留 CoreSwitch，未命中按角色兜底', () => {
+  it('核心 / 汇聚 / 接入交换机统一按具体型号匹配 6 款 2D 卡通图标，未命中或框式型号按角色兜底', () => {
     const modeledTopology: NetworkTopology = {
       nodes: [
         node({ id: 1, name: '核心交换机-01', model: 'S5735-S24T4XE-V2' }),
+        node({ id: 10, name: '核心框式-02', model: 'S12700' }),
+        node({ id: 11, name: '核心光口-03', model: 'S5736-S24S4XC' }),
         node({ id: 2, name: '汇聚全光-24', model: 'S5736-S24S4XC' }),
         node({ id: 3, name: '汇聚全光-48', model: 'S6730-H48X6C' }),
         node({ id: 4, name: '汇聚未识别', model: 'S6700' }),
@@ -542,6 +546,8 @@ describe('NetworkTopologyGraph', () => {
         { id: '1-2', source: 1, target: 2, sourcePort: 'XGE0/0/1', targetPort: 'XGE0/0/1', bidirectional: true },
         { id: '1-3', source: 1, target: 3, sourcePort: 'XGE0/0/2', targetPort: 'XGE0/0/1', bidirectional: true },
         { id: '1-4', source: 1, target: 4, sourcePort: 'XGE0/0/3', targetPort: 'XGE0/0/1', bidirectional: true },
+        { id: '1-10', source: 1, target: 10, sourcePort: 'XGE0/0/4', targetPort: 'XGE0/0/1', bidirectional: true },
+        { id: '1-11', source: 1, target: 11, sourcePort: 'XGE0/0/5', targetPort: 'XGE0/0/1', bidirectional: true },
         { id: '2-5', source: 2, target: 5, sourcePort: 'GE0/0/1', targetPort: 'GE0/0/9', bidirectional: true },
         { id: '2-6', source: 2, target: 6, sourcePort: 'GE0/0/2', targetPort: 'GE0/0/9', bidirectional: true },
         { id: '3-7', source: 3, target: 7, sourcePort: 'GE0/0/1', targetPort: 'GE0/0/25', bidirectional: true },
@@ -554,18 +560,26 @@ describe('NetworkTopologyGraph', () => {
 
     const getNode = (name: string) => screen.getByRole('button', { name: `设备节点 ${name}` })
 
-    // 核心交换机即使带盒式型号仍保持 CoreSwitch SVG
-    expect(getNode('核心交换机-01')).toHaveAttribute('data-icon', 'CoreSwitch')
-    expect(getNode('核心交换机-01').querySelector('image')).toBeNull()
+    // 核心交换机命中盒式型号时使用对应 2D PNG 且保留核心副标题；框式/未命中兜底 Switch24F4F
+    expect(getNode('核心交换机-01')).toHaveAttribute('data-icon', 'Switch24E4F')
+    expect(getNode('核心交换机-01').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24e-4f.png')
+    expect(getNode('核心交换机-01')).toHaveTextContent('核心交换机')
+    expect(getNode('核心框式-02')).toHaveAttribute('data-icon', 'Switch24F4F')
+    expect(getNode('核心框式-02').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24f-4f.png')
+    expect(getNode('核心框式-02')).toHaveTextContent('核心交换机')
+    expect(getNode('核心光口-03')).toHaveAttribute('data-icon', 'Switch24F4F')
+    expect(getNode('核心光口-03').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24f-4f.png')
+    expect(getNode('核心光口-03')).toHaveTextContent('核心交换机')
 
-    // 汇聚交换机命中光口型号切换 2D 卡通图且保留汇聚副标题，未命中兜底 SVG
+    // 汇聚交换机命中光口型号切换 2D 卡通图且保留汇聚副标题，未命中兜底 Switch24F4F
     expect(getNode('汇聚全光-24')).toHaveAttribute('data-icon', 'Switch24F4F')
     expect(getNode('汇聚全光-24').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24f-4f.png')
     expect(getNode('汇聚全光-24')).toHaveTextContent('汇聚交换机')
     expect(getNode('汇聚全光-48')).toHaveAttribute('data-icon', 'Switch48F4F')
     expect(getNode('汇聚全光-48').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-48f-4f.png')
-    expect(getNode('汇聚未识别')).toHaveAttribute('data-icon', 'AggregationSwitch')
-    expect(getNode('汇聚未识别').querySelector('image')).toBeNull()
+    expect(getNode('汇聚未识别')).toHaveAttribute('data-icon', 'Switch24F4F')
+    expect(getNode('汇聚未识别').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24f-4f.png')
+    expect(getNode('汇聚未识别')).toHaveTextContent('汇聚交换机')
 
     // 接入交换机按具体型号分别匹配 4 款电口图标，未命中兜底默认 24e-4f
     expect(getNode('接入-8电2光').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-8e-2f.png')
@@ -573,6 +587,32 @@ describe('NetworkTopologyGraph', () => {
     expect(getNode('接入-24电4光').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24e-4f.png')
     expect(getNode('接入-48电4光').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-48e-4f.png')
     expect(getNode('接入未知型号').querySelector('image')).toHaveAttribute('href', '/icons/topology/switch-24e-4f.png')
+  })
+
+  it('节点带手动 topologyRole 时覆盖自动推断，并在详情卡片显示「手动指定」', () => {
+    const manualTopology: NetworkTopology = {
+      nodes: [
+        node({ id: 1, name: '16F接入交换机-主', topologyRole: 'core', model: 'S5736-S24S4XC' }),
+        node({ id: 2, name: 'sw-mid', model: 'S5700' }),
+        node({ id: 3, name: 'sw-leaf-1' }),
+        node({ id: 4, name: 'sw-leaf-2' }),
+      ],
+      links: [
+        { id: '1-2', source: 1, target: 2, sourcePort: 'XGE0/0/1', targetPort: 'XGE0/0/1', bidirectional: true },
+        { id: '2-3', source: 2, target: 3, sourcePort: 'GE0/0/1', targetPort: 'GE0/0/49', bidirectional: true },
+        { id: '2-4', source: 2, target: 4, sourcePort: 'GE0/0/2', targetPort: 'GE0/0/49', bidirectional: true },
+      ],
+    }
+
+    render(<NetworkTopologyGraph topology={manualTopology} />)
+
+    const manualCore = screen.getByRole('button', { name: '设备节点 16F接入交换机-主' })
+    expect(manualCore).toHaveAttribute('data-role', 'core')
+    expect(manualCore).toHaveTextContent('核心交换机')
+    expect(screen.getByRole('button', { name: '设备节点 sw-mid' })).toHaveAttribute('data-role', 'aggregation')
+
+    fireEvent.click(manualCore)
+    expect(screen.getByTestId('topology-node-detail')).toHaveTextContent('层级：核心（手动指定）')
   })
 
   it('防火墙与无线控制器节点使用对应的 2D 卡通图标与中文副标题', () => {

@@ -1,28 +1,23 @@
+import { TOPOLOGY_ROLE_LABELS, type TopologyRole } from '@/utils/topologyRoles'
 import type { NetworkTopology, TopologyNode } from '../types'
 
-// 拓扑层级角色：防火墙/路由按设备类型定，交换机按名称关键字或链路结构推断，其余设备归为终端。
-// 角色只影响展示层的分层与标签，不进入后端契约。
+// 拓扑层级角色：优先采用台账手动指定的角色；未指定时防火墙/路由按设备类型定，
+// 交换机按名称关键字或链路结构推断，其余设备归为终端。
 
-export type NetworkRole = 'firewall' | 'router' | 'core' | 'aggregation' | 'access' | 'edge'
+export type NetworkRole = TopologyRole
 
-// type：由设备类型直接决定；name：设备名含关键字；inferred：按链路结构推断
-export type RoleSource = 'type' | 'name' | 'inferred'
+// manual：台账手动指定；type：由设备类型直接决定；name：设备名含关键字；inferred：按链路结构推断
+export type RoleSource = 'manual' | 'type' | 'name' | 'inferred'
 
 export interface NodeRole {
   role: NetworkRole
   source: RoleSource
 }
 
-export const ROLE_LABELS: Record<NetworkRole, string> = {
-  firewall: '防火墙',
-  router: '路由',
-  core: '核心',
-  aggregation: '汇聚',
-  access: '接入',
-  edge: '终端',
-}
+export const ROLE_LABELS: Record<NetworkRole, string> = TOPOLOGY_ROLE_LABELS
 
 export const ROLE_SOURCE_LABELS: Record<RoleSource, string> = {
+  manual: '手动指定',
   type: '按设备类型',
   name: '按名称识别',
   inferred: '按拓扑推断',
@@ -101,6 +96,10 @@ export const inferNodeRoles = (topology: NetworkTopology): Map<number, NodeRole>
   const pending: TopologyNode[] = []
 
   for (const node of topology.nodes) {
+    if (node.topologyRole) {
+      roles.set(node.id, { role: node.topologyRole, source: 'manual' })
+      continue
+    }
     const byType = roleFromType(displayTypeOf(node))
     if (byType) {
       roles.set(node.id, { role: byType, source: 'type' })

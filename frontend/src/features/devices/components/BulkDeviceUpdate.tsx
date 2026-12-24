@@ -20,6 +20,11 @@ import {
 } from '@/components/ui/select'
 import { Device } from '../types'
 import { DEVICE_TYPE_OPTIONS } from '@/utils/deviceTypes'
+import {
+  TOPOLOGY_ROLE_AUTO,
+  TOPOLOGY_ROLE_OPTIONS,
+  getTopologyRoleLabel,
+} from '@/utils/topologyRoles'
 
 interface BulkDeviceUpdateProps {
   isOpen: boolean
@@ -29,8 +34,8 @@ interface BulkDeviceUpdateProps {
   isProcessing: boolean
 }
 
-type UpdatableDeviceField = 'device_type' | 'status' | 'location'
-type FieldValue = Device[UpdatableDeviceField]
+type UpdatableDeviceField = 'device_type' | 'topology_role' | 'status' | 'location'
+type FieldValue = Device[UpdatableDeviceField] | typeof TOPOLOGY_ROLE_AUTO
 
 interface UpdateField {
   key: UpdatableDeviceField
@@ -42,6 +47,7 @@ interface UpdateField {
 
 const SELECT_TRIGGER_ARIA_LABELS: Record<string, string> = {
   device_type: '设备类型更新值',
+  topology_role: '拓扑角色更新值',
   status: '设备状态更新值',
 }
 
@@ -63,6 +69,13 @@ export const BulkDeviceUpdate: React.FC<BulkDeviceUpdateProps> = ({
       type: 'select',
       options: [...DEVICE_TYPE_OPTIONS],
       description: '更改设备的类型分类'
+    },
+    {
+      key: 'topology_role',
+      label: '拓扑角色',
+      type: 'select',
+      options: [...TOPOLOGY_ROLE_OPTIONS],
+      description: '手动指定拓扑层级角色，或恢复自动识别'
     },
     {
       key: 'status',
@@ -110,8 +123,17 @@ export const BulkDeviceUpdate: React.FC<BulkDeviceUpdateProps> = ({
     const updates: Partial<Device> = {}
     selectedFields.forEach(field => {
       const value = updateValues[field]
+      if (field === 'topology_role') {
+        if (value === TOPOLOGY_ROLE_AUTO) {
+          updates.topology_role = ''
+        } else if (value !== undefined && value !== '') {
+          updates.topology_role = value as Device['topology_role']
+        }
+        return
+      }
       if (value !== undefined && value !== '') {
-        ;(updates as Record<UpdatableDeviceField, FieldValue>)[field] = value
+        ;(updates as Record<UpdatableDeviceField, Device[UpdatableDeviceField]>)[field] =
+          value as Device[UpdatableDeviceField]
       }
     })
     return updates
@@ -280,9 +302,15 @@ export const BulkDeviceUpdate: React.FC<BulkDeviceUpdateProps> = ({
                     {Object.entries(effectiveUpdates).map(([fieldKey, value]) => {
                       const fieldConfig = updateFields.find(f => String(f.key) === fieldKey)
                       if (!fieldConfig) return null
+                      const displayValue =
+                        fieldKey === 'topology_role'
+                          ? value === ''
+                            ? '自动识别'
+                            : getTopologyRoleLabel(String(value))
+                          : String(value)
                       return (
                         <div key={fieldKey} className="text-sm text-blue-700">
-                          • {fieldConfig.label}: {String(value)}
+                          • {fieldConfig.label}: {displayValue}
                         </div>
                       )
                     })}

@@ -1,4 +1,4 @@
-import type { CLIProtocol, DeviceImportData, DeviceType, DeviceVendor, SNMPVersion } from '../types'
+import type { CLIProtocol, DeviceImportData, DeviceType, DeviceVendor, SNMPVersion, TopologyRole } from '../types'
 
 /** 批量导入 CSV 一行经列映射后得到的原始文本值（尚未归一化）。 */
 export type RawImportRow = Partial<Record<ImportFieldKey, string>>
@@ -8,6 +8,7 @@ export type ImportFieldKey =
   | 'ip'
   | 'device_type'
   | 'vendor'
+  | 'topology_role'
   | 'location'
   | 'description'
   | 'snmp_version'
@@ -38,6 +39,7 @@ export const IMPORT_FIELD_DEFINITIONS: ImportFieldDefinition[] = [
   { key: 'ip', label: 'IP地址', required: true, example: '192.168.1.1', aliases: ['ip', 'ip_address', 'ipaddress', 'ip 地址', '管理IP'] },
   { key: 'device_type', label: '设备类型', required: true, example: 'switch', aliases: ['device_type', 'devicetype', 'type', '类型'] },
   { key: 'vendor', label: '厂商', required: false, example: 'huawei', aliases: ['vendor', '厂牌', '品牌', '设备厂商'] },
+  { key: 'topology_role', label: '拓扑角色', required: false, example: '', aliases: ['topology_role', 'topologyrole', 'role', '角色', '拓扑层级', '层级'] },
   { key: 'location', label: '位置', required: false, example: '模板位置', aliases: ['location', '位置信息', '机房'] },
   { key: 'description', label: '描述', required: false, example: '模板数据请按实际设备修改', aliases: ['description', 'desc', '备注', '设备描述'] },
   { key: 'snmp_version', label: 'SNMP版本', required: false, example: 'v2c', aliases: ['snmp_version', 'snmpversion'] },
@@ -204,6 +206,30 @@ const VENDOR_ALIASES: Record<string, DeviceVendor> = {
   未知: 'other',
 }
 
+const TOPOLOGY_ROLE_ALIASES: Record<string, TopologyRole | ''> = {
+  core: 'core',
+  核心: 'core',
+  aggregation: 'aggregation',
+  agg: 'aggregation',
+  distribution: 'aggregation',
+  dist: 'aggregation',
+  汇聚: 'aggregation',
+  access: 'access',
+  acc: 'access',
+  接入: 'access',
+  router: 'router',
+  路由: 'router',
+  路由器: 'router',
+  firewall: 'firewall',
+  防火墙: 'firewall',
+  edge: 'edge',
+  endpoint: 'edge',
+  终端: 'edge',
+  auto: '',
+  自动: '',
+  自动识别: '',
+}
+
 const normalizeToken = (value: string): string => value.toLowerCase().replace(/[\s_\-]/g, '')
 
 export const normalizeImportDeviceType = (value?: string): DeviceType =>
@@ -211,6 +237,12 @@ export const normalizeImportDeviceType = (value?: string): DeviceType =>
 
 export const normalizeImportVendor = (value?: string): DeviceVendor =>
   VENDOR_ALIASES[normalizeToken(value ?? '')] ?? 'other'
+
+export const normalizeImportTopologyRole = (value: string | undefined): TopologyRole | '' => {
+  const token = normalizeToken(value ?? '')
+  if (!token) return ''
+  return TOPOLOGY_ROLE_ALIASES[token] ?? ''
+}
 
 const normalizeSnmpVersion = (value?: string): SNMPVersion | undefined => {
   const token = normalizeToken(value ?? '')
@@ -243,6 +275,7 @@ export const buildImportDevice = (row: RawImportRow): DeviceImportData => ({
   ip: (row.ip ?? '').trim(),
   device_type: normalizeImportDeviceType(row.device_type),
   vendor: normalizeImportVendor(row.vendor),
+  topology_role: normalizeImportTopologyRole(row.topology_role),
   location: trimOrUndefined(row.location),
   description: trimOrUndefined(row.description),
   snmp_version: normalizeSnmpVersion(row.snmp_version),

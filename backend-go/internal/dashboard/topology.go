@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	devicespkg "github.com/your-org/inspect-system/backend-go/internal/devices"
 )
 
 // TopologyDevice 是拓扑组装的设备输入（devices 表投影）。
@@ -21,9 +23,11 @@ type TopologyDevice struct {
 	DetectedSysName   string
 	DetectedChassisID string
 	LLDPStatus        string
-	DeviceType        string
-	DetectedType      string
-	Vendor            string
+	DeviceType         string
+	DetectedType       string
+	TopologyRole       string
+	TopologyRoleManual bool
+	Vendor             string
 	Model             string
 	FirmwareVersion   string
 	Status            string
@@ -65,6 +69,12 @@ func BuildNetworkTopology(devices []TopologyDevice, neighbors []TopologyNeighbor
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
 
 	for _, d := range sorted {
+		manualRole := ""
+		if d.TopologyRoleManual {
+			if norm, ok := devicespkg.NormalizeTopologyRoleValue(d.TopologyRole); ok {
+				manualRole = norm
+			}
+		}
 		nodeIndex[d.ID] = len(nodes)
 		nodes = append(nodes, TopologyNode{
 			ID:              d.ID,
@@ -72,6 +82,7 @@ func BuildNetworkTopology(devices []TopologyDevice, neighbors []TopologyNeighbor
 			IP:              strings.TrimSpace(d.IP),
 			DeviceType:      strings.TrimSpace(d.DeviceType),
 			DetectedType:    strings.TrimSpace(d.DetectedType),
+			TopologyRole:    manualRole,
 			Vendor:          strings.TrimSpace(d.Vendor),
 			Model:           strings.TrimSpace(d.Model),
 			FirmwareVersion: strings.TrimSpace(d.FirmwareVersion),
@@ -294,6 +305,8 @@ func (s *Service) getNetworkTopology(ctx context.Context) (NetworkTopology, erro
 		LLDPStatus         *string `gorm:"column:lldp_status"`
 		DeviceType         string  `gorm:"column:device_type"`
 		DetectedDeviceType *string `gorm:"column:detected_device_type"`
+		TopologyRole       string  `gorm:"column:topology_role"`
+		TopologyRoleManual bool    `gorm:"column:topology_role_manual"`
 		Vendor             string  `gorm:"column:vendor"`
 		Model              *string `gorm:"column:model"`
 		FirmwareVersion    *string `gorm:"column:firmware_version"`
@@ -302,7 +315,7 @@ func (s *Service) getNetworkTopology(ctx context.Context) (NetworkTopology, erro
 	deviceRows := make([]deviceRow, 0)
 	if err := s.db.WithContext(ctx).
 		Table("devices").
-		Select("id, name, hostname, ip_address, mac_address, detected_sys_name, detected_chassis_id, lldp_status, device_type, detected_device_type, vendor, model, firmware_version, status").
+		Select("id, name, hostname, ip_address, mac_address, detected_sys_name, detected_chassis_id, lldp_status, device_type, detected_device_type, COALESCE(topology_role, 'access') AS topology_role, COALESCE(topology_role_manual, false) AS topology_role_manual, vendor, model, firmware_version, status").
 		Order("id").
 		Scan(&deviceRows).Error; err != nil {
 		return NetworkTopology{}, err
@@ -337,9 +350,11 @@ func (s *Service) getNetworkTopology(ctx context.Context) (NetworkTopology, erro
 			DetectedSysName:   derefString(row.DetectedSysName),
 			DetectedChassisID: derefString(row.DetectedChassisID),
 			LLDPStatus:        derefString(row.LLDPStatus),
-			DeviceType:        row.DeviceType,
-			DetectedType:      derefString(row.DetectedDeviceType),
-			Vendor:            row.Vendor,
+			DeviceType:         row.DeviceType,
+			DetectedType:       derefString(row.DetectedDeviceType),
+			TopologyRole:       row.TopologyRole,
+			TopologyRoleManual: row.TopologyRoleManual,
+			Vendor:             row.Vendor,
 			Model:             derefString(row.Model),
 			FirmwareVersion:   derefString(row.FirmwareVersion),
 			Status:            row.Status,

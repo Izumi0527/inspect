@@ -153,3 +153,35 @@ func TestBuildDeviceResponse_ShouldStripSensitiveCredentialValues(t *testing.T) 
 func stringPtr(value string) *string {
 	return &value
 }
+
+func TestBuildDeviceResponse_TopologyRoleManualSemantics(t *testing.T) {
+	t.Run("manual 为 false 时隐藏库内默认值", func(t *testing.T) {
+		resp := buildDeviceResponse(devices.Device{
+			ID: 1, Name: "sw-1", IPAddress: "10.0.0.1", DeviceType: "switch",
+			TopologyRole: "access", TopologyRoleManual: false,
+		}, nil)
+		if resp.TopologyRole != "" || resp.TopologyRoleManual {
+			t.Fatalf("got (%q, %v), want (\"\", false)", resp.TopologyRole, resp.TopologyRoleManual)
+		}
+	})
+
+	t.Run("manual 为 true 时返回规范化角色", func(t *testing.T) {
+		resp := buildDeviceResponse(devices.Device{
+			ID: 2, Name: "sw-2", IPAddress: "10.0.0.2", DeviceType: "switch",
+			TopologyRole: "distribution", TopologyRoleManual: true,
+		}, nil)
+		if resp.TopologyRole != devices.TopologyRoleAggregation || !resp.TopologyRoleManual {
+			t.Fatalf("got (%q, %v), want (\"aggregation\", true)", resp.TopologyRole, resp.TopologyRoleManual)
+		}
+	})
+
+	t.Run("manual 为 true 但库内角色非法时退回自动语义", func(t *testing.T) {
+		resp := buildDeviceResponse(devices.Device{
+			ID: 3, Name: "sw-3", IPAddress: "10.0.0.3", DeviceType: "switch",
+			TopologyRole: "bogus", TopologyRoleManual: true,
+		}, nil)
+		if resp.TopologyRole != "" || resp.TopologyRoleManual {
+			t.Fatalf("got (%q, %v), want (\"\", false)", resp.TopologyRole, resp.TopologyRoleManual)
+		}
+	})
+}

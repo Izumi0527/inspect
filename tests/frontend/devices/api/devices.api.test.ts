@@ -3,13 +3,16 @@ import {
   fetchDevices,
   fetchDeviceSNMPExtensions,
   fetchAllFilteredDevices,
+  bulkImportDevices,
 } from '@/features/devices/api/devices.api'
 
 const mockGet = jest.fn()
+const mockPost = jest.fn()
 
 jest.mock('@/lib/api-client', () => ({
   api: {
     get: (...args: unknown[]) => mockGet(...args),
+    post: (...args: unknown[]) => mockPost(...args),
   },
   ApiClientError: class ApiClientError extends Error {},
 }))
@@ -194,6 +197,87 @@ describe('devices.api fetchDevices', () => {
         '筛选结果超过 1000 台，请缩小筛选范围后再操作'
       )
       expect(mockGet).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('topology_role mapping', () => {
+    it('仅在 topology_role_manual=true 且为有效角色时映射为规范角色，否则回退为空与 false', async () => {
+      mockGet.mockResolvedValueOnce({
+        devices: [
+          {
+            id: 11,
+            name: 'core-11',
+            ip_address: '10.0.0.11',
+            device_type: 'switch',
+            topology_role: 'core',
+            topology_role_manual: true,
+          },
+          {
+            id: 12,
+            name: 'dist-12',
+            ip_address: '10.0.0.12',
+            device_type: 'switch',
+            topology_role: 'distribution',
+            topology_role_manual: true,
+          },
+          {
+            id: 13,
+            name: 'auto-13',
+            ip_address: '10.0.0.13',
+            device_type: 'switch',
+            topology_role: 'core',
+            topology_role_manual: false,
+          },
+          {
+            id: 14,
+            name: 'invalid-14',
+            ip_address: '10.0.0.14',
+            device_type: 'switch',
+            topology_role: 'unknown-role',
+            topology_role_manual: true,
+          },
+        ],
+        total: 4,
+        page: 1,
+        page_size: 10,
+      })
+
+      const result = await fetchDevices({ page: 1, page_size: 10 })
+
+      expect(result.devices[0]).toMatchObject({ topology_role: 'core', topology_role_manual: true })
+      expect(result.devices[1]).toMatchObject({ topology_role: 'aggregation', topology_role_manual: true })
+      expect(result.devices[2]).toMatchObject({ topology_role: '', topology_role_manual: false })
+      expect(result.devices[3]).toMatchObject({ topology_role: '', topology_role_manual: false })
+    })
+
+    it('bulkImportDevices 应透传非空 topology_role，为空时省略该字段', async () => {
+      mockPost.mockResolvedValueOnce({
+        message: '导入完成',
+        imported_count: 2,
+        skipped_count: 0,
+      })
+
+      await bulkImportDevices([
+        {
+          name: 'sw-core',
+          ip: '10.1.0.1',
+          device_type: 'switch',
+          vendor: 'huawei',
+          topology_role: 'core',
+        },
+        {
+          name: 'sw-auto',
+          ip: '10.1.0.2',
+          device_type: 'switch',
+          vendor: 'huawei',
+          topology_role: '',
+        },
+      ])
+
+      expect(mockPost).toHaveBeenCalledTimes(1)
+      const body = mockPost.mock.calls[0][1] as { devices: Array<Record<string, unknown>> }
+      expect(body.devices[0].topology_role).toBe('core')
+      expect(body.devices[1]).not.toHaveProperty('topology_role')
     })
   })
 })

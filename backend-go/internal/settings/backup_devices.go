@@ -262,8 +262,11 @@ func prepareIncomingDevice(item DeviceBackupItem, ip string, groupNameToID map[s
 	incoming := item.Device
 	incoming.IPAddress = ip
 	incoming.GroupID = resolveIDPtr(item.GroupName, groupNameToID)
-	if strings.TrimSpace(incoming.TopologyRole) == "" {
-		incoming.TopologyRole = "access"
+	if normalized, ok := devices.NormalizeTopologyRoleValue(incoming.TopologyRole); ok {
+		incoming.TopologyRole = normalized
+	} else {
+		incoming.TopologyRole = devices.TopologyRoleAccess
+		incoming.TopologyRoleManual = false
 	}
 	if strings.TrimSpace(incoming.Status) == "" {
 		incoming.Status = "unknown"

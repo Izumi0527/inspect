@@ -148,4 +148,25 @@ describe('topologyLayout', () => {
     expect(wide.width).toBeGreaterThan(narrow.width)
     expect(tall.height).toBeGreaterThan(narrow.height)
   })
+
+  it('手动 topologyRole 会直接改变节点所在分层与纵坐标', () => {
+    const topology: NetworkTopology = {
+      nodes: [
+        { ...node(1, 'switch', undefined, '接入交换机-1'), topologyRole: 'core' },
+        node(2, 'switch', undefined, 'sw-mid'),
+        node(3, 'switch', undefined, 'sw-leaf-1'),
+        node(4, 'switch', undefined, 'sw-leaf-2'),
+      ],
+      links: [link(1, 2), link(2, 3), link(2, 4)],
+    }
+    const layout = layoutTopology(topology)
+    const byId = new Map(layout.nodes.map((n) => [n.id, n]))
+
+    expect(byId.get(1)?.tier).toBe(ROLE_TIER.core)
+    expect(byId.get(2)?.tier).toBe(ROLE_TIER.aggregation)
+    expect(byId.get(3)?.tier).toBe(ROLE_TIER.access)
+    expect(byId.get(1)!.y).toBeLessThan(byId.get(2)!.y)
+    expect(byId.get(2)!.y).toBeLessThan(byId.get(3)!.y)
+    expect(layout.tiers.map((tier) => tier.label)).toEqual(['核心', '汇聚', '接入'])
+  })
 })

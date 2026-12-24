@@ -158,4 +158,54 @@ describe('DeviceForm vendor options', () => {
       vendor: 'h3c',
     })
   })
+
+  it('拓扑角色下拉不包含空字符串 value，默认自动识别，支持手动选择并提交', async () => {
+    const onSubmit = jest.fn().mockResolvedValue(undefined)
+    render(<DeviceForm onSubmit={onSubmit} onCancel={jest.fn()} />)
+
+    const roleSelect = screen.getByLabelText('选择拓扑角色') as HTMLSelectElement
+    const optionValues = Array.from(roleSelect.options).map((o) => o.value)
+    expect(optionValues).toEqual(['auto', 'core', 'aggregation', 'access', 'router', 'firewall', 'edge'])
+    expect(optionValues).not.toContain('')
+    expect(roleSelect.value).toBe('auto')
+
+    fireEvent.change(screen.getByPlaceholderText('请输入设备名称'), {
+      target: { value: 'Core-SW-01' },
+    })
+    fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), {
+      target: { value: '10.10.10.1' },
+    })
+    fireEvent.change(roleSelect, { target: { value: 'core' } })
+
+    const submitBtn = screen.getByRole('button', { name: '添加设备' })
+    await waitFor(() => {
+      expect(submitBtn).toBeEnabled()
+    })
+    fireEvent.click(submitBtn)
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1)
+    })
+    expect(onSubmit.mock.calls[0][0].topology_role).toBe('core')
+  })
+
+  it('编辑模式应根据 initialData.topology_role 回显拓扑角色', () => {
+    render(
+      <DeviceForm
+        initialData={{
+          id: 5,
+          name: 'Agg-01',
+          ip: '10.10.10.2',
+          device_type: 'switch',
+          vendor: 'huawei',
+          topology_role: 'aggregation',
+        }}
+        onSubmit={jest.fn().mockResolvedValue(undefined)}
+        onCancel={jest.fn()}
+      />,
+    )
+
+    const roleSelect = screen.getByLabelText('选择拓扑角色') as HTMLSelectElement
+    expect(roleSelect.value).toBe('aggregation')
+  })
 })

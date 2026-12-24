@@ -1,4 +1,5 @@
 import { LucideIcon } from 'lucide-react'
+import type { TopologyRole } from '@/utils/topologyRoles'
 
 // 导航项接口
 export interface NavigationItem {
@@ -68,6 +69,8 @@ export interface TopologyNode {
   unmanagedNeighbors: number
   // 缺失表示尚未采集出结论
   lldpStatus?: TopologyLLDPStatus
+  // 台账手动指定的拓扑层级角色（缺失表示自动识别）
+  topologyRole?: TopologyRole
 }
 
 export interface TopologyLink {

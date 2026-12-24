@@ -1,5 +1,6 @@
 
 import { api } from '@/lib/api-client'
+import { normalizeTopologyRole } from '@/utils/topologyRoles'
 import {
   DashboardData,
   DashboardSectionKey,
@@ -51,6 +52,7 @@ interface TopologyNodeDto {
   status?: string
   unmanaged_neighbors?: number
   lldp_status?: string
+  topology_role?: string
 }
 
 interface TopologyLinkDto {
@@ -294,6 +296,8 @@ const normalizeTopologyLLDPStatus = (status: unknown): TopologyLLDPStatus | unde
 const toTopologyNode = (dto: TopologyNodeDto): TopologyNode => {
   const detected = typeof dto.detected_type === 'string' ? dto.detected_type.trim() : ''
   const lldpStatus = normalizeTopologyLLDPStatus(dto.lldp_status)
+  const topologyRole =
+    typeof dto.topology_role === 'string' ? normalizeTopologyRole(dto.topology_role) : undefined
   return {
     id: Number(dto.id),
     name: dto.name?.trim() || dto.ip?.trim() || `设备 ${dto.id}`,
@@ -306,6 +310,7 @@ const toTopologyNode = (dto: TopologyNodeDto): TopologyNode => {
     status: normalizeTopologyNodeStatus(dto.status),
     unmanagedNeighbors: typeof dto.unmanaged_neighbors === 'number' ? dto.unmanaged_neighbors : 0,
     ...(lldpStatus ? { lldpStatus } : {}),
+    ...(topologyRole ? { topologyRole } : {}),
   }
 }
 

@@ -104,3 +104,31 @@ func TestBuildDeviceUpdates_PlainFieldsClearable(t *testing.T) {
 		t.Fatalf("snmp_version 期望 %q，实际 %#v", "v3", got)
 	}
 }
+
+func TestBuildDeviceUpdates_TopologyRoleWhitelistAndManualBlocked(t *testing.T) {
+	updates := buildDeviceUpdates(map[string]interface{}{
+		"topology_role":        " core ",
+		"topology_role_manual": true,
+	})
+	if got := updates["topology_role"]; got != "core" {
+		t.Fatalf("topology_role = %#v, want %q", got, "core")
+	}
+	if _, exists := updates["topology_role_manual"]; exists {
+		t.Fatalf("topology_role_manual 绝不允许通过 buildDeviceUpdates 透传")
+	}
+
+	cleared := buildDeviceUpdates(map[string]interface{}{
+		"topology_role": nil,
+	})
+	if val, ok := cleared["topology_role"]; !ok || val != nil {
+		t.Fatalf("topology_role=nil 应保留在 updates 中以支持恢复自动，实际 ok=%v val=%#v", ok, val)
+	}
+
+	nonString := buildDeviceUpdates(map[string]interface{}{
+		"name":          "sw-01",
+		"topology_role": 123,
+	})
+	if val, ok := nonString["topology_role"]; !ok || val != 123 {
+		t.Fatalf("非字符串 topology_role 应原样保留交由 Service 拒绝，实际 ok=%v val=%#v", ok, val)
+	}
+}

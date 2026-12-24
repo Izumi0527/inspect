@@ -299,7 +299,7 @@ export interface HostDetailResponse {
   serial_number?: string
   location?: string
   topology_role: string
-  topology_role_source?: 'type' | 'name' | 'inferred' | string
+  topology_role_source?: 'manual' | 'type' | 'name' | 'inferred' | string
   interfaces: HostInterfaceDetail[]
   snmp_extensions: SNMPExtensionsResponse
   latest_inspection?: HostInspectionSummary

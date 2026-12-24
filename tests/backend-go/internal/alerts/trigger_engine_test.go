@@ -359,6 +359,30 @@ func TestDependencySuppressor_LLDPRankAndDAGCycle(t *testing.T) {
 	}
 }
 
+func TestTopologyRoleRank(t *testing.T) {
+	cases := []struct {
+		role string
+		want int
+	}{
+		{"core", 4},
+		{"router", 4},
+		{"firewall", 4},
+		{" FIREWALL ", 4},
+		{"distribution", 3},
+		{"aggregation", 3},
+		{"access", 2},
+		{"endpoint", 1},
+		{"edge", 1},
+		{"unknown", 2},
+		{"", 2},
+	}
+	for _, tc := range cases {
+		if got := alerts.TopologyRoleRank(tc.role); got != tc.want {
+			t.Fatalf("TopologyRoleRank(%q) = %d, want %d", tc.role, got, tc.want)
+		}
+	}
+}
+
 func TestTriggersAPI_DAGCycleReturns400AndSnoozeWhitelistAndIsolation(t *testing.T) {
 	db, mock, cleanup := newAlertsGormDBWithSQLMock(t)
 	defer cleanup()
